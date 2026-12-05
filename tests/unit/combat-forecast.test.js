@@ -1,3 +1,4 @@
+import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import { describe, expect, it } from 'vitest';
 import { AMMO_ORDER, getAmmo } from '../../src/gameplay/AmmoCatalog.js';
 import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
@@ -47,7 +48,7 @@ describe('CombatSystem forecasts', () => {
         impactType: 'terrain',
       }).totalDamage;
       expect(forecast, id).toBe(live);
-      expect(forecast > 0, id).toBe(ammo.damage > 0);
+      expect(forecast > 0, id).toBe(payloadOf(ammo, 'explosion').damage > 0);
     }
   });
 

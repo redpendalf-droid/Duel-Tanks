@@ -1,3 +1,4 @@
+import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
@@ -57,7 +58,7 @@ describe('CombatSystem damage model', () => {
     const { system } = makeSystem();
     expect(system.damageAtDistance(0, AMMO.standard, true)).toBe(45);
     expect(system.damageAtDistance(0, AMMO.standard, false)).toBe(36);
-    expect(system.damageAtDistance(AMMO.standard.blastRadius + 1, AMMO.standard, false)).toBe(0);
+    expect(system.damageAtDistance(payloadOf(AMMO.standard, 'explosion').radius + 1, AMMO.standard, false)).toBe(0);
     expect(system.damageAtDistance(2.5, AMMO.standard, false)).toBeLessThan(36);
   });
 

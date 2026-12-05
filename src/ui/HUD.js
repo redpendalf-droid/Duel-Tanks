@@ -1,4 +1,5 @@
 import { AMMO_ORDER, getAmmo } from '../gameplay/AmmoCatalog.js';
+import { payloadOf } from '../gameplay/WeaponSpec.js';
 import { BALLISTICS, COMBAT, MODES, MODE_ORDER } from '../core/GameConfig.js';
 import { formatNumber } from '../core/MathUtils.js';
 import './styles/hud.css';
@@ -20,7 +21,7 @@ function slotLabel(index) {
 }
 
 function ammoCard(ammo, index, inventory) {
-  const rounds = inventory?.[ammo.id] ?? ammo.ammoLimit;
+  const rounds = inventory?.[ammo.id] ?? ammo.uses;
   const count = rounds === Infinity ? '∞' : rounds;
   return `
     <button class="ammo-card" type="button" data-ammo="${ammo.id}" style="--ammo-accent:${ammo.uiColor}; --ammo-order:${index}" aria-pressed="false">
@@ -44,17 +45,19 @@ function ammoTrait(ammo) {
   if (ammo.dig) return 'ВЗРЫВ ПОД ЗЕМЛЁЙ';
   if (ammo.terrain?.mode === 'raise') return 'НАСЫПАЕТ ВАЛ';
   if (ammo.homing) return 'САМОНАВЕДЕНИЕ';
-  if (ammo.stages?.length) {
-    const total = ammo.stages.reduce((sum, stage) => sum + (stage.count ?? 0), 0);
+  const stages = payloadOf(ammo, 'submunitions')?.stages;
+  if (stages?.length) {
+    const total = stages.reduce((sum, stage) => sum + (stage.count ?? 0), 0);
     return `ДЕЛИТСЯ: ${total} СУББОЕПРИПАСА`;
   }
-  if (ammo.hazard) return `ЗОНА ГОРЕНИЯ · ${ammo.hazard.turns} ХОДА`;
-  if (ammo.impulse) return 'ТОЛКАЕТ СВОЙ ЭКИПАЖ';
+  const hazard = payloadOf(ammo, 'hazard');
+  if (hazard) return `ЗОНА ГОРЕНИЯ · ${hazard.turns} ХОДА`;
+  if (payloadOf(ammo, 'impulse')) return 'ТОЛКАЕТ СВОЙ ЭКИПАЖ';
   return 'БАЛЛИСТИЧЕСКИЙ СНАРЯД';
 }
 
 function arsenalRow(ammo) {
-  const rounds = ammo.ammoLimit === Infinity ? '∞' : ammo.ammoLimit;
+  const rounds = ammo.uses === Infinity ? '∞' : ammo.uses;
   return `
     <div class="help-weapons__row" style="--ammo-accent:${ammo.uiColor}">
       <span class="help-weapons__code">${ammo.code}</span>
@@ -75,7 +78,7 @@ function modeRow(mode) {
 }
 
 function shopCard(ammo, index, inventory) {
-  const rounds = inventory?.[ammo.id] ?? ammo.ammoLimit;
+  const rounds = inventory?.[ammo.id] ?? ammo.uses;
   return `
     <article class="shop-card" style="--ammo-accent:${ammo.uiColor}" data-shop-ammo="${ammo.id}">
       <header><span class="shop-card__slot">${slotLabel(index)}</span><span class="shop-card__code">${ammo.code}</span></header>
@@ -918,7 +921,13 @@ export class HUD {
     const predictsTank =
       !dud &&
       (targetHit || (impact.type === 'tank' && impact.tankId === this.enemy.id));
-    if (dud) {
+    if (impact.trace) {
+      status.textContent = 'ТРАССА СНАРЯДА';
+      status.classList.remove('is-hit');
+      solutionState.textContent = 'ТРАССА ГОТОВА';
+      solutionState.classList.remove('is-hit');
+      this.q('#solution-note').textContent = 'Трассер оставляет видимый след полёта.';
+    } else if (dud) {
       status.textContent = 'КАССЕТА НЕ РАСКРЫТА';
       status.classList.remove('is-hit');
       solutionState.textContent = 'ПРЕЖДЕВРЕМЕННЫЙ КОНТАКТ';

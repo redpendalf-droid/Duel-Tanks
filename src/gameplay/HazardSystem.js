@@ -1,3 +1,4 @@
+import { payloadOf } from './WeaponSpec.js';
 import { COMBAT } from '../core/GameConfig.js';
 import * as THREE from 'three';
 import { clamp, damp } from '../core/MathUtils.js';
@@ -34,7 +35,7 @@ export class HazardSystem {
 
   /** Catalog-driven spawn: weapons without a hazard block are ignored. */
   spawn({ position, ammo, ownerTank = null }) {
-    const hazard = ammo?.hazard;
+    const hazard = payloadOf(ammo, 'hazard');
     if (!hazard || !position) return null;
     const ground = this.terrain.heightAt(position.x, position.z);
     const zone = {

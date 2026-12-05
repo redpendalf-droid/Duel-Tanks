@@ -170,7 +170,7 @@ export class AudioManager {
 
   playShot(ammo, pan = 0) {
     if (!this.ensure()) return;
-    const profile = SHOT_PROFILES[ammo?.audioProfile] ?? DEFAULT_SHOT_PROFILE;
+    const profile = SHOT_PROFILES[ammo?.presentation?.audioProfile] ?? DEFAULT_SHOT_PROFILE;
     this.tone({
       frequency: profile.frequency,
       endFrequency: 28,

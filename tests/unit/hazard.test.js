@@ -1,3 +1,4 @@
+import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getAmmo } from '../../src/gameplay/AmmoCatalog.js';
@@ -29,7 +30,7 @@ function createHarness({ hazardTurns = null } = {}) {
   const ammo = getAmmo('napalm');
   const zone = hazards.spawn({
     position: { x: 0, y: 0, z: 0 },
-    ammo: hazardTurns ? { ...ammo, hazard: { ...ammo.hazard, turns: hazardTurns } } : ammo,
+    ammo: hazardTurns ? { ...ammo, payload: ammo.payload.map((entry) => entry.type === 'hazard' ? { ...entry, turns: hazardTurns } : entry) } : ammo,
     ownerTank: tanks[1],
   });
   return { scene, terrain, tanks, combat, hazards, ammo, zone, events };
@@ -47,14 +48,14 @@ describe('HazardSystem', () => {
 
   it('is declaration-driven: the catalog decides life, bite and radius', () => {
     const { hazards, ammo, zone } = createHarness();
-    expect(zone.radius).toBe(ammo.hazard.radius);
-    expect(zone.damagePerTurn).toBe(ammo.hazard.damagePerTurn);
-    expect(zone.turnsLeft).toBe(ammo.hazard.turns);
+    expect(zone.radius).toBe(payloadOf(ammo, 'hazard').radius);
+    expect(zone.damagePerTurn).toBe(payloadOf(ammo, 'hazard').damagePerTurn);
+    expect(zone.turnsLeft).toBe(payloadOf(ammo, 'hazard').turns);
     expect(hazards.state()[0]).toMatchObject({
       ammo: 'napalm',
-      turnsLeft: ammo.hazard.turns,
-      damagePerTurn: ammo.hazard.damagePerTurn,
-      radius: ammo.hazard.radius,
+      turnsLeft: payloadOf(ammo, 'hazard').turns,
+      damagePerTurn: payloadOf(ammo, 'hazard').damagePerTurn,
+      radius: payloadOf(ammo, 'hazard').radius,
     });
   });
 

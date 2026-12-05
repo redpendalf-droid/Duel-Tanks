@@ -1,3 +1,4 @@
+import { payloadOf } from './WeaponSpec.js';
 import * as THREE from 'three';
 import { AI, BALLISTICS, WORLD } from '../core/GameConfig.js';
 import { clamp, gaussianRandom } from '../core/MathUtils.js';
@@ -139,7 +140,7 @@ export class AIController {
         return (dugIn ? trench.dugInBonus : trench.openBonus) + (situation.lineOfSight ? 0 : trench.blockedBonus);
       case 'attrition': {
         if (!reaches) return outOfReach;
-        const hazard = candidate.ammo.hazard ?? {};
+        const hazard = payloadOf(candidate.ammo, 'hazard') ?? {};
         // Fire is worth more the longer it burns and the more armour is left to
         // wear down; it is wasted on a burning wreck.
         return (
@@ -244,7 +245,7 @@ export class AIController {
     let closestDistance = Number.POSITIVE_INFINITY;
     let mainImpact = null;
     for (const impact of prediction.impacts) {
-      if (impact.dud || impact.type === 'out' || impact.type === 'expired') continue;
+      if (impact.dud || impact.trace || impact.type === 'out' || impact.type === 'expired') continue;
       mainImpact ??= impact;
       _impact.set(impact.point.x, impact.point.y, impact.point.z);
       closestDistance = Math.min(closestDistance, _impact.distanceTo(_targetCenter));

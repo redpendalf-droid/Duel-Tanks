@@ -1,3 +1,4 @@
+import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import { describe, expect, it } from 'vitest';
 import { BALLISTICS, HAND } from '../../src/core/GameConfig.js';
 import { mulberry32 } from '../../src/core/MathUtils.js';
@@ -15,23 +16,18 @@ import {
 
 const SHELL_FIELDS = [
   'id',
-  'kind',
-  'behavior',
-  'fuse',
+  'delivery',
+  'flight',
+  'trigger',
+  'payload',
   'name',
   'code',
   'description',
-  'damage',
-  'blastRadius',
   'craterRadius',
   'craterDepth',
   'speedFactor',
   'gravityScale',
-  'projectileScale',
-  'trailColor',
-  'shellColor',
   'uiColor',
-  'audioProfile',
 ];
 
 describe('ammo catalog', () => {
@@ -45,64 +41,58 @@ describe('ammo catalog', () => {
       for (const field of SHELL_FIELDS) {
         expect(ammo[field], `${id}.${field}`).toBeDefined();
       }
-      // Behaviour is data: no gameplay code may branch on `id` or `kind`.
-      expect(ammo.kind).toBe(ammo.behavior === 'ballistic' ? id : ammo.kind);
-      expect(['ballistic', 'staged', 'ricochet', 'rolling', 'digging', 'homing', 'build']).toContain(
-        ammo.behavior,
-      );
-      // Every behaviour ships the tuning block the phase engine reads.
-      if (ammo.behavior === 'ricochet') expect(ammo.bounce.count).toBeGreaterThan(0);
-      if (ammo.behavior === 'rolling') expect(ammo.roll.distance).toBeGreaterThan(0);
-      if (ammo.behavior === 'digging') expect(ammo.dig.depth).toBeGreaterThan(0);
-      expect(['impact', 'apex']).toContain(ammo.fuse);
-      expect(ammo.damage).toBeGreaterThanOrEqual(0);
-      expect(ammo.blastRadius).toBeGreaterThan(0);
+      expect(ammo.delivery).toBe('projectile');
+      expect(['ballistic', 'skip', 'terrain-follow', 'tunnel', 'guided']).toContain(ammo.flight);
+      if (ammo.flight === 'skip') expect(ammo.bounce.count).toBeGreaterThan(0);
+      if (ammo.flight === 'terrain-follow') expect(ammo.roll.distance).toBeGreaterThan(0);
+      if (ammo.flight === 'tunnel') expect(ammo.dig.depth).toBeGreaterThan(0);
+      expect(['impact', 'apex']).toContain(ammo.trigger);
+      const { damage, radius } = payloadOf(ammo, 'explosion');
+      expect(damage).toBeGreaterThanOrEqual(0);
+      expect(radius).toBeGreaterThan(0);
       expect(ammo.craterRadius).toBeGreaterThan(0);
-      expect(ammo.stats.damage > 0).toBe(ammo.damage > 0);
-      expect(ammo.scoreWeight).toBeGreaterThan(0);
-      expect(ammo.ammoLimit === Infinity || ammo.ammoLimit > 0).toBe(true);
+      expect(ammo.stats.damage > 0).toBe(damage > 0);
+      expect(ammo.score.weight).toBeGreaterThan(0);
+      expect(ammo.uses).toBeGreaterThan(0);
     }
   });
 
-  it('exposes the weapon spec alongside the current engine fields', () => {
+  it('freezes the weapon specification and its payload', () => {
     for (const ammo of AMMO_LIST) {
-      expect(ammo.delivery).toBe('projectile');
-      expect(ammo.flight).toBe(ammo.behavior);
-      expect(ammo.trigger).toBe(ammo.fuse);
-      expect(ammo.uses).toBe(ammo.ammoLimit);
-      expect(ammo.score.weight).toBe(ammo.scoreWeight);
       expect(ammo.terrain.mode).toBeDefined();
-      expect(ammo.presentation.trail).toBe(ammo.trail);
-      expect(ammo.payload[0]).toEqual({ type: 'explosion', damage: ammo.damage, radius: ammo.blastRadius });
+      expect(Object.isFrozen(ammo)).toBe(true);
+      expect(Object.isFrozen(ammo.presentation)).toBe(true);
+      expect(Object.isFrozen(ammo.payload)).toBe(true);
+      expect(ammo.payload.every(Object.isFrozen)).toBe(true);
     }
-    expect(AMMO.napalm.payload.map(({ type }) => type)).toContain('hazard');
-    expect(AMMO.jumpjets.payload.map(({ type }) => type)).toContain('impulse');
+    expect(payloadOf(AMMO.napalm, 'hazard')).toBeDefined();
+    expect(payloadOf(AMMO.jumpjets, 'impulse')).toBeDefined();
   });
 
   it('carries presentation tuning instead of kind checks', () => {
     for (const id of AMMO_ORDER) {
-      const { trail } = AMMO[id];
+      const { trail } = AMMO[id].presentation;
       expect(trail, `${id}.trail`).toBeTruthy();
       expect(trail.sampleThreshold).toBeGreaterThan(0);
       expect(trail.smokeEvery).toBeGreaterThanOrEqual(0);
       expect(trail.flashScale).toBeGreaterThan(0);
       expect(trail.shakeScale).toBeGreaterThan(0);
     }
-    expect(AMMO.heavy.trail.sampleThreshold).toBeGreaterThan(AMMO.standard.trail.sampleThreshold);
-    expect(AMMO.heavy.trail.flashScale).toBeGreaterThan(AMMO.standard.trail.flashScale);
-    expect(AMMO.cluster.fuse).toBe('apex');
-    expect(AMMO.cluster.bombletCount).toBe(5);
+    expect(AMMO.heavy.presentation.trail.sampleThreshold).toBeGreaterThan(AMMO.standard.presentation.trail.sampleThreshold);
+    expect(AMMO.heavy.presentation.trail.flashScale).toBeGreaterThan(AMMO.standard.presentation.trail.flashScale);
+    expect(AMMO.cluster.trigger).toBe('apex');
+    expect(payloadOf(AMMO.cluster, 'submunitions').stages[0].count).toBe(5);
   });
 
   it('creates independent inventories that cover the whole order', () => {
     const first = createAmmoInventory();
     const second = createAmmoInventory();
     for (const id of AMMO_ORDER) {
-      expect(first[id]).toBe(AMMO[id].ammoLimit);
+      expect(first[id]).toBe(AMMO[id].uses);
     }
     first.heavy = 1;
-    expect(second.heavy).toBe(AMMO.heavy.ammoLimit);
-    expect(createAmmoInventory(['heavy'])).toEqual({ heavy: AMMO.heavy.ammoLimit });
+    expect(second.heavy).toBe(AMMO.heavy.uses);
+    expect(createAmmoInventory(['heavy'])).toEqual({ heavy: AMMO.heavy.uses });
   });
 
   it('falls back to the standard shell for unknown ids', () => {
@@ -139,7 +129,7 @@ describe('weapon hand', () => {
     expect(new Set(hand.ids).size).toBe(hand.ids.length);
     for (const id of hand.ids) {
       expect(HAND_POOL).toContain(id);
-      expect(hand.inventory[id]).toBe(AMMO[id].ammoLimit);
+      expect(hand.inventory[id]).toBe(AMMO[id].uses);
     }
     // A crew must always keep one shell it cannot run out of.
     expect(hand.ids.some((id) => hand.inventory[id] === Infinity)).toBe(true);

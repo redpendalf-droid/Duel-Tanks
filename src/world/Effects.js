@@ -290,6 +290,13 @@ export class Effects {
     });
   }
 
+  trace({ positions, color, life = 0.5 }) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.LineBasicMaterial({ color, toneMapped: false });
+    this.addTransient({ object: new THREE.Line(geometry, material), life, endScale: 1, disposeObject: true });
+  }
+
   airburst({ position, color = 0x9bf6e1 }) {
     this.makeFlashSprite(position, color, 0.8, 4.4, 0.24, 0.9);
     this.makeFlashSprite(position, 0xffffff, 0.25, 1.8, 0.18, 1);

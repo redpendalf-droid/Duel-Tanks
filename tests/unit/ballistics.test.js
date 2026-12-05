@@ -14,7 +14,7 @@ import { createContext, createHeightfield, createTank } from './helpers.js';
 
 const flat = () => createHeightfield({ ground: 0, ridge: 0 });
 // Mirrors the catalog declaration: behaviour lives in data, not in `kind`.
-const cluster = { id: 'cluster', kind: 'cluster', behavior: 'staged', fuse: 'apex', bombletCount: 5 };
+const cluster = { trigger: 'apex', payload: [{ type: 'submunitions', stages: [{ count: 5 }] }] };
 
 function shot(overrides = {}) {
   return {
@@ -154,7 +154,7 @@ describe('cluster helpers', () => {
     state.velocity.y = -1;
     expect(shouldSplitCluster(state, cluster, false)).toBe(true);
     expect(shouldSplitCluster(state, cluster, true)).toBe(false);
-    expect(shouldSplitCluster(state, { id: 'standard', behavior: 'ballistic', fuse: 'impact' }, false)).toBe(false);
+    expect(shouldSplitCluster(state, { trigger: 'impact' }, false)).toBe(false);
   });
 
   it('creates one state per bomblet with diverging lateral velocity', () => {

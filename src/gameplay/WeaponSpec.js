@@ -3,9 +3,11 @@
  * @property {string} id
  * @property {string} name
  * @property {string} code
- * @property {string} delivery
- * @property {string} flight
- * @property {string} trigger
+ * @property {'projectile'|'barrage'|'hitscan'} delivery
+ * @property {'ballistic'|'straight'|'terrain-follow'|'guided'|'tunnel'|'skip'} flight
+ * @property {'impact'|'apex'|'proximity'|'over-target'|'under-target'} trigger
+ * @property {{radius?: number, armTime?: number, clearance?: number, verticalSpeed?: number}} [triggerOptions]
+ * @property {{count?: number, interval?: number, elevationSpread?: number, azimuthSpread?: number, range?: number}} [launch]
  * @property {readonly object[]} payload
  * @property {object} terrain
  * @property {number} uses
@@ -14,32 +16,24 @@
  * @property {object} presentation
  */
 
-/** Exposes the current shell as a spec while retaining its legacy engine fields. */
-export function defineWeapon(shell) {
-  const terrain = shell.terrain ?? Object.freeze({ mode: 'crater' });
-  const payload = [Object.freeze({
-    type: 'explosion', damage: shell.damage, radius: shell.blastRadius,
-  })];
-  if (shell.stages || shell.bombletCount) {
-    payload.push(Object.freeze({ type: 'submunitions', stages: shell.stages, count: shell.bombletCount }));
-  }
-  if (shell.hazard) payload.push(Object.freeze({ type: 'hazard', ...shell.hazard }));
-  if (shell.impulse) payload.push(Object.freeze({ type: 'impulse', ...shell.impulse }));
+export function payloadOf(ammo, type) {
+  return ammo?.payload?.find((entry) => entry.type === type);
+}
 
-  return Object.freeze({
-    ...shell,
+export function defineWeapon(spec) {
+  return freezeData({
     delivery: 'projectile',
-    flight: shell.behavior,
-    trigger: shell.fuse,
-    payload: Object.freeze(payload),
-    terrain,
-    uses: shell.ammoLimit,
-    score: Object.freeze({ weight: shell.scoreWeight }),
-    presentation: Object.freeze({
-      trail: shell.trail,
-      trailColor: shell.trailColor,
-      shellColor: shell.shellColor,
-      audioProfile: shell.audioProfile,
-    }),
+    flight: 'ballistic',
+    trigger: 'impact',
+    terrain: { mode: 'crater' },
+    ...spec,
   });
+}
+
+function freezeData(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeData(child);
+    Object.freeze(value);
+  }
+  return value;
 }

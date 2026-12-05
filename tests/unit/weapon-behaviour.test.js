@@ -1,3 +1,4 @@
+import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BALLISTICS, PREVIEW, WORLD } from '../../src/core/GameConfig.js';
@@ -157,8 +158,8 @@ describe('seeker lock', () => {
     });
     const freeMiss = distanceToHull(free.impacts[0].point, battle.target);
     const lockedHit = distanceToHull(locked.impacts[0].point, battle.target);
-    expect(freeMiss).toBeGreaterThan(ammo.blastRadius * 2);
-    expect(lockedHit).toBeLessThan(ammo.blastRadius);
+    expect(freeMiss).toBeGreaterThan(payloadOf(ammo, 'explosion').radius * 2);
+    expect(lockedHit).toBeLessThan(payloadOf(ammo, 'explosion').radius);
     // The lock is what makes the difference: without it the same shot is a miss.
     expect(
       battle.combat.estimateVolleyDamage({
@@ -209,9 +210,9 @@ describe('shrapnel staged tree', () => {
       targetPoint: battle.target.getDamageCenter(),
     });
     const stages = preview.bombletPaths.map((path) => path.stage);
-    expect(stages.filter((stage) => stage === 1)).toHaveLength(ammo.stages[0].count);
+    expect(stages.filter((stage) => stage === 1)).toHaveLength(payloadOf(ammo, 'submunitions').stages[0].count);
     expect(stages.filter((stage) => stage === 2)).toHaveLength(
-      ammo.stages[0].count * ammo.stages[1].count,
+      payloadOf(ammo, 'submunitions').stages[0].count * payloadOf(ammo, 'submunitions').stages[1].count,
     );
     expect(preview.splitPoint).not.toBeNull();
     expect(preview.impacts.every((impact) => impact.stage >= 1)).toBe(true);
@@ -252,8 +253,8 @@ describe('shrapnel staged tree', () => {
     expect(best).toBeLessThan(battle.target.maxHealth * 0.6);
     // Every generation is scaled down, so a splinter bites softer than the
     // fragment that dropped it.
-    expect(getStageAmmo(ammo, 1).damage).toBeGreaterThan(getStageAmmo(ammo, 2).damage);
-    expect(getStageAmmo(ammo, 1).blastRadius).toBeGreaterThan(getStageAmmo(ammo, 2).blastRadius);
+    expect(payloadOf(getStageAmmo(ammo, 1), 'explosion').damage).toBeGreaterThan(payloadOf(getStageAmmo(ammo, 2), 'explosion').damage);
+    expect(payloadOf(getStageAmmo(ammo, 1), 'explosion').radius).toBeGreaterThan(payloadOf(getStageAmmo(ammo, 2), 'explosion').radius);
   });
 });
 
@@ -332,7 +333,7 @@ describe('napalm zones', () => {
     });
 
     // The summary carries exactly what the hazard system is fed.
-    expect(summary.ammo.hazard).toBe(ammo.hazard);
+    expect(payloadOf(summary.ammo, 'hazard')).toBe(payloadOf(ammo, 'hazard'));
     expect(summary.point.x).toBe(0);
     expect(summary.owner).toBe(battle.shooter);
 
@@ -342,7 +343,7 @@ describe('napalm zones', () => {
       ownerTank: summary.owner,
     });
     expect(battle.hazards.zones).toHaveLength(1);
-    expect(zone.damagePerTurn).toBe(ammo.hazard.damagePerTurn);
+    expect(zone.damagePerTurn).toBe(payloadOf(ammo, 'hazard').damagePerTurn);
     const health = battle.target.health;
     battle.hazards.tickTurn();
     expect(battle.target.health).toBeLessThan(health);
@@ -356,7 +357,7 @@ describe('napalm zones', () => {
       ammo,
       ownerTank: battle.shooter,
     });
-    expect(summary.ammo.hazard).toBeUndefined();
+    expect(payloadOf(summary.ammo, 'hazard')).toBeUndefined();
     expect(battle.hazards.spawn({ position: summary.point, ammo: summary.ammo })).toBeNull();
     expect(battle.hazards.zones).toHaveLength(0);
   });
@@ -378,8 +379,8 @@ describe('jumpjets impulses', () => {
     const impulse = summary.impulses[0];
     expect(impulse.tank).toBe(battle.target);
     expect(impulse.horizontal).toBeGreaterThan(0);
-    expect(impulse.horizontal).toBeLessThanOrEqual(ammo.impulse.horizontal);
-    expect(impulse.vertical).toBeLessThanOrEqual(ammo.impulse.vertical);
+    expect(impulse.horizontal).toBeLessThanOrEqual(payloadOf(ammo, 'impulse').horizontal);
+    expect(impulse.vertical).toBeLessThanOrEqual(payloadOf(ammo, 'impulse').vertical);
     // The blast is west of the hull, so the push points east.
     expect(impulse.directionX).toBeGreaterThan(0.9);
     // Deferred on purpose: the hull must stay where the simulation put it.
@@ -404,8 +405,8 @@ describe('jumpjets impulses', () => {
       ownerTank: far.shooter,
     });
     expect(nearSummary.impulses[0].horizontal).toBeGreaterThan(farSummary.impulses[0].horizontal);
-    expect(nearSummary.impulses[0].horizontal).toBeGreaterThan(ammo.impulse.horizontal * 0.6);
-    expect(farSummary.impulses[0].horizontal).toBeLessThan(ammo.impulse.horizontal * 0.25);
+    expect(nearSummary.impulses[0].horizontal).toBeGreaterThan(payloadOf(ammo, 'impulse').horizontal * 0.6);
+    expect(farSummary.impulses[0].horizontal).toBeLessThan(payloadOf(ammo, 'impulse').horizontal * 0.25);
 
     const outside = createBattle({ targetX: 30 });
     const none = outside.combat.resolveExplosion({
@@ -418,8 +419,7 @@ describe('jumpjets impulses', () => {
 });
 /** Levels of a tree: `stages` when declared, otherwise one flat bomblet level. */
 function treeLevels(ammo) {
-  if (ammo.stages?.length) return ammo.stages.map((stage) => stage.count);
-  return ammo.bombletCount ? [ammo.bombletCount] : [];
+  return (payloadOf(ammo, 'submunitions')?.stages ?? []).map((stage) => stage.count);
 }
 
 describe('preview pools', () => {

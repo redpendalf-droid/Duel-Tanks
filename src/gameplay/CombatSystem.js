@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COMBAT } from '../core/GameConfig.js';
 import { clamp } from '../core/MathUtils.js';
+import { payloadOf } from './WeaponSpec.js';
 import { getStageAmmo } from './AmmoCatalog.js';
 import { isPointInBounds } from './Ballistics.js';
 
@@ -42,12 +43,13 @@ export class CombatSystem {
   }
 
   damageAtDistance(distance, ammo, direct = false) {
-    const radius = ammo.blastRadius;
-    if (!direct && distance > radius) return 0;
+    const { damage, radius } = payloadOf(ammo, 'explosion') ?? { damage: 0, radius: 0 };
+    if (!damage) return 0;
+    if (direct) return Math.max(damage, damage * COMBAT.directHitMultiplier);
+    if (radius <= 0 || distance > radius) return 0;
     const normalized = clamp(distance / radius, 0, 1);
     const falloff = Math.pow(1 - normalized, COMBAT.splashFalloff);
-    const base = ammo.damage * (direct ? COMBAT.directHitMultiplier : falloff);
-    return Math.max(direct ? ammo.damage : 0, base);
+    return damage * falloff;
   }
 
   estimateDamage({ position, ammo, targetTank, direct = false, ignoreLineOfSight = false }) {
@@ -78,7 +80,7 @@ export class CombatSystem {
    * shielded by the heightfield it burrowed through.
    */
   estimateImpactDamage({ impact, ammo, targetTank, direct = null }) {
-    if (!impact || !targetTank) return 0;
+    if (!impact || !targetTank || impact.trace) return 0;
     const isDirect = direct ?? (impact.type === 'tank' && impact.tankId === targetTank.id);
     _impactPoint.set(impact.point.x, impact.point.y, impact.point.z);
     return this.estimateDamage({
@@ -108,7 +110,6 @@ export class CombatSystem {
     impactType = 'terrain',
     directTankId = null,
     underground = false,
-    source = null,
     tunnelPath = null,
   }) {
     const blastPoint = new THREE.Vector3(position.x, position.y, position.z);
@@ -116,7 +117,7 @@ export class CombatSystem {
     const groundHeight = this.terrain.heightAt(blastPoint.x, blastPoint.z);
     const heightAboveGround = Math.max(0, blastPoint.y - groundHeight);
     const craterStrength = clamp(1 - heightAboveGround / COMBAT.craterHeightScale, COMBAT.craterMinStrength, 1);
-    const radius = ammo.blastRadius;
+    const { damage: baseDamage, radius } = payloadOf(ammo, 'explosion');
     const normal = impactType === 'terrain' ? this.terrain.normalAt(blastPoint.x, blastPoint.z) : null;
 
     // A shell edits the heightfield according to its own catalog entry:
@@ -160,7 +161,7 @@ export class CombatSystem {
     this.effects.explosion({
       position: blastPoint,
       radius,
-      color: ammo.trailColor,
+      color: ammo.presentation.trailColor,
       impactType,
       normal,
       intensity: clamp(radius / 5.2, 0.6, 1.55),
@@ -193,7 +194,7 @@ export class CombatSystem {
         !direct && !underground && !this.hasLineOfSight(blastPoint, _damageCenter);
       if (blocked) damage *= COMBAT.blockedLineOfSightMultiplier;
       // The scoring rules apply their own direct-hit multiplier.
-      const scoreBase = direct ? ammo.damage : damage;
+      const scoreBase = direct ? baseDamage : damage;
       damage = Math.round(damage);
       if (damage < COMBAT.minDamage) continue;
 
@@ -219,8 +220,9 @@ export class CombatSystem {
     // volley: a tank that moves while submunitions are still flying would
     // invalidate the hit boxes the live and predicted simulations agree on.
     summary.impulses = [];
-    if (ammo.impulse) {
-      const impulseRadius = ammo.impulse.radius ?? radius;
+    const impulse = payloadOf(ammo, 'impulse');
+    if (impulse) {
+      const impulseRadius = impulse.radius ?? radius;
       for (const tank of this.tanks) {
         if (!tank?.alive) continue;
         const distance = tank.getDamageCenter().distanceTo(blastPoint);
@@ -231,8 +233,8 @@ export class CombatSystem {
         const length = Math.hypot(dx, dz) || 1;
         summary.impulses.push({
           tank,
-          horizontal: (ammo.impulse.horizontal ?? COMBAT.defaultImpulseHorizontal) * falloff,
-          vertical: (ammo.impulse.vertical ?? COMBAT.defaultImpulseVertical) * falloff,
+          horizontal: (impulse.horizontal ?? COMBAT.defaultImpulseHorizontal) * falloff,
+          vertical: (impulse.vertical ?? COMBAT.defaultImpulseVertical) * falloff,
           directionX: dx / length,
           directionZ: dz / length,
           distance,

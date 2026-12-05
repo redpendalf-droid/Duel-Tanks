@@ -108,7 +108,7 @@ export const BALLISTICS = Object.freeze({
   homing: Object.freeze({ duration: 3, nearLimit: 0.65, captureRadius: 40, aimLift: 0.3, maxLead: 14, turnRate: 1.6 }),
   fragment: Object.freeze({
     count: 5, armTime: 0.2, spread: 2.65, lift: 1.7, fan: 2.1, drift: 1.25,
-    rise: 0.25, minVerticalSpeed: 1.4, verticalRetention: 0.12, spawnLift: 0.15, flightGrace: 0.5,
+    rise: 0.25, minVerticalSpeed: 1.4, verticalRetention: 0.12, spawnLift: 0.15,
   }),
   minPower: 30,
   maxPower: 100,

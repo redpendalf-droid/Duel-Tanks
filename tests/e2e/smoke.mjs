@@ -1,3 +1,4 @@
+import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -352,7 +353,7 @@ async function run() {
       livePoint.z - predictedPoint.z,
     );
     assert.ok(drift < 1e-9, `Preview/live drift was ${drift}`);
-    const expectedDirect = Math.round(AMMO.standard.damage * COMBAT.directHitMultiplier);
+    const expectedDirect = Math.round(payloadOf(AMMO.standard, 'explosion').damage * COMBAT.directHitMultiplier);
     assert.equal(
       impact.health[1],
       COMBAT.maxHealth - expectedDirect,
@@ -483,7 +484,7 @@ async function run() {
     await page.evaluate(() => window.__TANK_GAME__.fire());
     await advanceUntil(page, (game) => game.lastVolley?.owner?.id === 'player');
     const scoredVolley = await stateSnapshot(page);
-    const directPoints = Math.round(AMMO.standard.damage * MODES.classic.scoreDirectBonus * AMMO.standard.score.weight);
+    const directPoints = Math.round(payloadOf(AMMO.standard, 'explosion').damage * MODES.classic.scoreDirectBonus * AMMO.standard.score.weight);
     assert.equal(scoredVolley.lastVolley.impacts[0].tankId, 'enemy');
     assert.equal(scoredVolley.scores.player, directPoints);
     assert.equal(scoredVolley.scores.enemy, 0, 'The enemy has not answered yet');

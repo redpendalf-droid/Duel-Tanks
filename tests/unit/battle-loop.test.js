@@ -1,3 +1,4 @@
+import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AI, BALLISTICS, MODES, TERRAIN, WORLD } from '../../src/core/GameConfig.js';
@@ -90,7 +91,7 @@ function createBattle({ mode = 'duel', armour = 120 } = {}) {
   const ai = new AIController({ shooter: enemy, target: player, terrain, combat, tanks });
   // Mirrors `Game.onCombatResolved`: a resolved blast is what feeds the fire.
   bus.on('combat:resolved', (summary) => {
-    if (summary.ammo?.hazard) {
+    if (payloadOf(summary.ammo, 'hazard')) {
       hazards.spawn({ position: summary.point, ammo: summary.ammo, ownerTank: summary.owner ?? null });
     }
   });
@@ -363,8 +364,8 @@ describe('headless full battle', () => {
     const zones = battle.hazards.zones;
     expect(zones.length).toBeGreaterThan(0);
     const zone = zones[0];
-    expect(zone.damagePerTurn).toBe(ammo.hazard.damagePerTurn);
-    expect(zone.turnsLeft).toBe(ammo.hazard.turns);
+    expect(zone.damagePerTurn).toBe(payloadOf(ammo, 'hazard').damagePerTurn);
+    expect(zone.turnsLeft).toBe(payloadOf(ammo, 'hazard').turns);
 
     // `Game` ticks the fire at the start of a turn; the forecast the HUD shows
     // is exactly what that tick deals.
@@ -373,7 +374,7 @@ describe('headless full battle', () => {
     expect(burn.totalDamage).toBe(forecast);
     expect(battle.enemy.health).toBeLessThan(before + zone.damagePerTurn);
 
-    for (let turn = 1; turn < ammo.hazard.turns; turn += 1) {
+    for (let turn = 1; turn < payloadOf(ammo, 'hazard').turns; turn += 1) {
       battle.hazards.tickTurn({ label: `turn-${turn}` });
     }
     expect(battle.hazards.zones).toHaveLength(0);

@@ -221,11 +221,12 @@ export class TrajectoryPreview {
 
     for (let i = 1; i < this.paths.length; i += 1) this.paths[i].visible = false;
 
-    if (prediction.bombletPaths?.length) {
-      prediction.bombletPaths.forEach((bomblet, index) => {
+    const extraPaths = [...(prediction.additionalPaths ?? []), ...(prediction.bombletPaths ?? [])];
+    if (extraPaths.length) {
+      extraPaths.forEach((entry, index) => {
         const path = this.paths[index + 1];
         if (!path) return;
-        this.assignPath(path, bomblet.trajectory);
+        this.assignPath(path, entry.trajectory);
         path.material.opacity = 0.23;
         path.visible = true;
       });
@@ -259,7 +260,7 @@ export class TrajectoryPreview {
       } else {
         marker.quaternion.identity();
       }
-      const isDirect = impact.type === 'tank';
+      const isDirect = impact.type === 'tank' && !impact.trace;
       marker.scale.setScalar(isDirect ? 1.35 : 1);
       marker.userData.ring.material.opacity = isDirect ? 0.95 : 0.65;
       marker.userData.beam.visible = isTerrain;

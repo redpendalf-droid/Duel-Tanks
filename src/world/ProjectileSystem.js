@@ -1,13 +1,11 @@
 import * as THREE from 'three';
-import { BALLISTICS, WORLD } from '../core/GameConfig.js';
+import { BALLISTICS } from '../core/GameConfig.js';
 import {
   PHASE,
   advanceProjectile,
-  createProjectileState,
-  createStageStates,
-  shouldSplitStage,
-  stageList,
+  createShotLaunches,
 } from '../gameplay/Ballistics.js';
+import { payloadOf } from '../gameplay/WeaponSpec.js';
 import { getStageAmmo } from '../gameplay/AmmoCatalog.js';
 import { createRadialGlowTexture } from './TextureFactory.js';
 
@@ -30,7 +28,9 @@ class Volley {
     this.onEvent = onEvent;
     this.prediction = prediction;
     this.done = false;
-    this.splitting = false;
+    this.pending = [];
+    this.resolutions = [];
+    this.elapsedSteps = 0;
     this.startedAt = performance.now();
   }
 
@@ -41,7 +41,7 @@ class Volley {
 
   remove(projectile) {
     this.projectiles.delete(projectile);
-    if (!this.splitting && this.projectiles.size === 0) this.finish();
+    if (this.projectiles.size === 0 && this.pending.length === 0) this.finish();
   }
 
   recordImpact(impact) {
@@ -52,6 +52,8 @@ class Volley {
   finish() {
     if (this.done) return;
     this.done = true;
+    for (const resolve of this.resolutions) resolve();
+    this.resolutions.length = 0;
     this.onComplete?.({
       volley: this,
       impacts: this.impacts,
@@ -86,12 +88,12 @@ class Projectile {
     // Fragments hit with their own declared strength and colour.
     this.effectiveAmmo = getStageAmmo(ammo, this.stage);
     this.targetPoint = targetPoint;
+    this.trace = payloadOf(ammo, 'tracer');
     this.tunnelPath = null;
-    this.accumulator = 0;
     this.trailDistance = 0;
     this.lastTrailPosition = new THREE.Vector3(state.position.x, state.position.y, state.position.z);
     this.smokeTimer = 0;
-    this.bounces = state.bounceLeft ?? 0;
+    this.bounces = 0;
     this.dustTimer = 0;
     this.visual = this.createVisual();
     this.visual.position.set(state.position.x, state.position.y, state.position.z);
@@ -107,7 +109,7 @@ class Projectile {
     this.pathLine = new THREE.Line(
       this.pathGeometry,
       new THREE.LineBasicMaterial({
-        color: this.ammo.trailColor,
+        color: this.ammo.presentation.trailColor,
         transparent: true,
         opacity: 0.8,
         blending: THREE.AdditiveBlending,
@@ -134,13 +136,13 @@ class Projectile {
 
   createVisual() {
     const group = new THREE.Group();
-    const scale = this.ammo.projectileScale ?? 1;
+    const scale = this.ammo.presentation.projectileScale ?? 1;
     const isBomblet = this.isBomblet;
     const size = (isBomblet ? 0.24 : 0.32) * scale;
 
     const material = new THREE.MeshStandardMaterial({
-      color: this.ammo.shellColor,
-      emissive: this.ammo.shellColor,
+      color: this.ammo.presentation.shellColor,
+      emissive: this.ammo.presentation.shellColor,
       emissiveIntensity: isBomblet ? 2.2 : 3.2,
       roughness: 0.24,
       metalness: 0.58,
@@ -155,7 +157,7 @@ class Projectile {
 
     const glowMaterial = new THREE.SpriteMaterial({
       map: this.system.glowTexture,
-      color: this.ammo.trailColor,
+      color: this.ammo.presentation.trailColor,
       transparent: true,
       opacity: isBomblet ? 0.55 : 0.88,
       blending: THREE.AdditiveBlending,
@@ -182,9 +184,9 @@ class Projectile {
 
   /** A ricochet: the shell survived the contact and keeps flying. */
   onBounce(event) {
-    this.bounces = event.count ?? this.bounces;
+    this.bounces += 1;
     _position.set(event.collision.point.x, event.collision.point.y, event.collision.point.z);
-    this.system.effects.trail(_position.clone(), this.ammo.trailColor, 0.55, 0.32);
+    this.system.effects.trail(_position.clone(), this.ammo.presentation.trailColor, 0.55, 0.32);
     this.system.effects.smoke({
       position: _position.clone(),
       velocity: new THREE.Vector3(0, 1.1, 0),
@@ -214,101 +216,85 @@ class Projectile {
     this.volley?.onEvent?.(event, this);
   }
 
-  update(dt) {
-    if (!this.active) return;
-    this.accumulator += dt;
-    const fixed = BALLISTICS.fixedStep;
-    let iterations = 0;
-    // Rolling spends a distance budget, digging a depth budget; both advance in
-    // the same fixed steps as free flight, so preview and live shell agree.
-    while (this.accumulator >= fixed && this.active && iterations < BALLISTICS.maxStepsPerFrame) {
-      this.accumulator -= fixed;
-      iterations += 1;
+  step(dt) {
+    if (this.state.time >= BALLISTICS.maxFlightTime) {
+      this.expire();
+      return;
+    }
+    const event = advanceProjectile(this.state, dt, {
+      context: this.system.collisionContext,
+      ammo: this.ammo,
+      ignoreTankId: this.ownerTank.id,
+      targetPoint: this.targetPoint,
+    });
 
-      const event = advanceProjectile(this.state, fixed, {
-        context: this.system.collisionContext,
-        ammo: this.ammo,
-        ignoreTankId: this.ownerTank.id,
-        targetPoint: this.targetPoint,
-      });
+    if (this.tunnelPath) this.tunnelPath.push({ ...(event?.collision?.point ?? this.state.position) });
+    if (event?.type === 'impact') {
+      this.impact(event.collision);
+      return;
+    }
+    if (event?.type === 'split') {
+      this.split(event.children);
+      return;
+    }
+    if (event?.type === 'bounce') this.onBounce(event);
+    if (event?.type === 'transition') {
+      if (event.phase === PHASE.DIGGING && this.effectiveAmmo.terrain?.mode === 'tunnel') {
+        this.tunnelPath = [{ ...event.collision.point }];
+      }
+      this.onTransition(event);
+    }
+    if (event) {
+      if (event.type === 'trigger') this.volley.onEvent?.(event, this);
+      this.pushPathPoint(this.state.position);
+      this.orientVisual();
+      return;
+    }
 
-      if (this.tunnelPath) this.tunnelPath.push({ ...(event?.collision?.point ?? this.state.position) });
-      if (event) {
-        if (event.type === 'bounce') {
-          this.onBounce(event);
-          this.pushPathPoint(this.state.position);
-          continue;
+    // Tracer puffs are emitted by travelled distance, not framerate.
+    _position.set(this.state.position.x, this.state.position.y, this.state.position.z);
+    this.pathTimer += dt;
+    if (this.pathTimer >= 0.07) {
+      this.pathTimer = 0;
+      this.pushPathPoint(_position);
+    }
+    const distance = _position.distanceTo(this.lastTrailPosition);
+    this.trailDistance += distance;
+    this.lastTrailPosition.copy(_position);
+    if (this.trailDistance > (this.ammo.presentation.trail?.sampleThreshold ?? 1.1)) {
+      this.trailDistance = 0;
+      this.system.effects.trail(
+        _position.clone(),
+        this.ammo.presentation.trailColor,
+        this.isBomblet ? 0.58 : this.ammo.presentation.projectileScale ?? 1,
+        this.isBomblet ? 0.32 : 0.48,
+      );
+      const smokeEvery = this.ammo.presentation.trail?.smokeEvery ?? 0;
+      if (smokeEvery > 0 && !this.isBomblet) {
+        this.smokeTimer += 1;
+        if (this.smokeTimer % smokeEvery === 0) {
+          this.system.effects.smoke({
+            position: _position.clone(),
+            velocity: new THREE.Vector3(0, 0.2, 0),
+            size: 0.3,
+            life: 1.3,
+            opacity: 0.1,
+            color: 0x8b8577,
+          });
         }
-        if (event.type === 'transition') {
-          if (event.phase === 'digging' && this.effectiveAmmo.terrain?.mode === 'tunnel') {
-            this.tunnelPath = [{ ...event.collision.point }];
-          }
-          this.onTransition(event);
-          this.pushPathPoint(this.state.position);
-          continue;
-        }
-        this.impact(event.collision);
-        return;
-      }
-
-      if (shouldSplitStage(this.state, this.ammo, this.stage)) {
-        this.split();
-        return;
-      }
-
-      // Tracer puffs are emitted by travelled distance, not framerate.
-      _position.set(this.state.position.x, this.state.position.y, this.state.position.z);
-      this.pathTimer += fixed;
-      if (this.pathTimer >= 0.07) {
-        this.pathTimer = 0;
-        this.pushPathPoint(_position);
-      }
-      const distance = _position.distanceTo(this.lastTrailPosition);
-      this.trailDistance += distance;
-      this.lastTrailPosition.copy(_position);
-      if (this.trailDistance > (this.ammo.trail?.sampleThreshold ?? 1.1)) {
-        this.trailDistance = 0;
-        this.system.effects.trail(
-          _position.clone(),
-          this.ammo.trailColor,
-          this.isBomblet ? 0.58 : this.ammo.projectileScale ?? 1,
-          this.isBomblet ? 0.32 : 0.48,
-        );
-        const smokeEvery = this.ammo.trail?.smokeEvery ?? 0;
-        if (smokeEvery > 0 && !this.isBomblet) {
-          this.smokeTimer += 1;
-          if (this.smokeTimer % smokeEvery === 0) {
-            this.system.effects.smoke({
-              position: _position.clone(),
-              velocity: new THREE.Vector3(0, 0.2, 0),
-              size: 0.3,
-              life: 1.3,
-              opacity: 0.1,
-              color: 0x8b8577,
-            });
-          }
-        }
-      }
-      if (this.state.time > BALLISTICS.maxFlightTime) {
-        this.expire();
-        return;
       }
     }
     this.orientVisual();
   }
 
-  split() {
+  split(states) {
     if (!this.active) return;
     this.active = false;
     _position.set(this.state.position.x, this.state.position.y, this.state.position.z);
-    const color = getStageAmmo(this.ammo, this.stage + 1).trailColor;
+    const color = getStageAmmo(this.ammo, this.stage + 1).presentation.trailColor;
     this.system.effects.airburst({ position: _position.clone(), color });
     this.system.removeVisual(this.visual);
 
-    const stage = stageList(this.ammo)[this.stage];
-    const states = stage ? createStageStates(this.state, stage, this.stage) : [];
-    this.volley.splitting = true;
-    this.volley.remove(this);
     for (const state of states) {
       const bomblet = new Projectile({
         system: this.system,
@@ -320,83 +306,70 @@ class Projectile {
         prediction: this.prediction,
         targetPoint: this.targetPoint,
       });
-      bomblet.bounces = 0;
       this.volley.add(bomblet);
       this.system.projectiles.push(bomblet);
     }
-    this.volley.splitting = false;
-    if (this.volley.projectiles.size === 0) this.volley.finish();
+    this.volley.remove(this);
   }
 
   impact(collision) {
-    if (!this.active) return;
     this.active = false;
+    this.pushPathPoint(collision.point);
+    if (this.trace || this.state.ray) {
+      this.system.effects.trace?.({
+        positions: this.pathPositions.slice(0, this.pathCount * 3),
+        color: this.trace?.color ?? this.effectiveAmmo.presentation.trailColor,
+        life: this.trace?.life,
+      });
+    }
     this.system.removeVisual(this.visual);
+    this.volley.resolutions.push(() => this.resolveImpact(collision));
+    this.volley.remove(this);
+  }
 
+  resolveImpact(collision) {
+    if (collision.type === 'out') {
+      if (this.tunnelPath && !this.trace) this.system.terrain.drillTunnel?.(this.tunnelPath.slice(0, -1));
+      return;
+    }
     const impact = {
-      point: { ...collision.point },
-      type: collision.type,
+      ...collision,
       tankId: collision.tankId ?? null,
-      time: this.state.time,
       ammoId: this.ammo.id,
       stage: this.stage,
       isBomblet: this.isBomblet,
-      dud: false,
       bounces: this.bounces,
       rolled: collision.rolled === true,
       underground: collision.underground === true,
     };
-
-    if (collision.type === 'out') {
-      if (this.tunnelPath) this.system.terrain.drillTunnel?.(this.tunnelPath.slice(0, -1));
-      this.volley.remove(this);
-      return;
-    }
-
-    if (this.ammo.fuse === 'apex' && this.stage === 0) {
-      // An apex-fused shell that lands before apex is a dud.
-      impact.dud = true;
-      _position.set(collision.point.x, collision.point.y, collision.point.z);
+    if (impact.dud) {
       this.system.effects.smoke({
-        position: _position.clone(),
+        position: new THREE.Vector3(collision.point.x, collision.point.y, collision.point.z),
         velocity: new THREE.Vector3(0, 0.8, 0),
         size: 0.4,
         life: 1.4,
         opacity: 0.2,
         color: 0x847e6e,
       });
-      impact.summary = {
-        totalDamage: 0,
-        hits: [],
-        destroyed: [],
-        crater: false,
-        dud: true,
-      };
-      this.volley.recordImpact(impact);
-      this.volley.remove(this);
-      return;
     }
-
-    const summary = this.system.combat.resolveExplosion({
+    const explosion = !impact.dud && !impact.trace && payloadOf(this.effectiveAmmo, 'explosion');
+    impact.summary = explosion ? this.system.combat.resolveExplosion({
       position: collision.point,
       ammo: this.effectiveAmmo,
       ownerTank: this.ownerTank,
       impactType: collision.type,
       directTankId: collision.tankId ?? null,
       underground: collision.underground === true,
-      source: this,
       tunnelPath: this.tunnelPath,
-    });
-    impact.summary = summary;
+    }) : { totalDamage: 0, hits: [], destroyed: [], crater: false, dud: impact.dud };
     this.volley.recordImpact(impact);
-    this.volley.remove(this);
   }
 
   expire() {
     if (!this.active) return;
     this.active = false;
     this.system.removeVisual(this.visual);
-    this.volley.recordImpact({
+    this.volley.resolutions.push(() => this.volley.recordImpact({
       point: {
         x: this.state.position.x,
         y: this.state.position.y,
@@ -406,7 +379,7 @@ class Projectile {
       time: this.state.time,
       ammoId: this.ammo.id,
       summary: { totalDamage: 0, hits: [], destroyed: [], crater: false, expired: true },
-    });
+    }));
     this.volley.remove(this);
   }
 
@@ -424,6 +397,7 @@ export class ProjectileSystem {
     this.combat = combat;
     this.projectiles = [];
     this.volleys = [];
+    this.accumulator = 0;
     this.glowTexture = createRadialGlowTexture(128);
     this.collisionContext = {
       terrain: this.terrain,
@@ -469,41 +443,50 @@ export class ProjectileSystem {
     this.volleys.push(volley);
     this.combat.activeVolleys.add(volley);
 
-    const gravity = (shot.gravity ?? WORLD.gravity) * (ammo.gravityScale ?? 1);
-    const state = createProjectileState({
-      position: shot.position,
-      direction: shot.direction,
-      speed: shot.speed,
-      gravity,
-      ammo,
-    });
-    const projectile = new Projectile({
-      system: this,
-      volley,
-      ammo,
-      state,
-      ownerTank,
-      prediction,
-      targetPoint,
-    });
-    volley.add(projectile);
-    this.projectiles.push(projectile);
+    volley.pending = createShotLaunches(shot, ammo);
+    volley.targetPoint = targetPoint;
+    this.spawnDueProjectiles(volley);
     return volley;
   }
 
+  spawnDueProjectiles(volley) {
+    while (volley.pending.length && volley.pending[0].delaySteps <= volley.elapsedSteps) {
+      const { state } = volley.pending.shift();
+      const projectile = new Projectile({
+        system: this,
+        volley,
+        ammo: volley.ammo,
+        state,
+        ownerTank: volley.ownerTank,
+        prediction: volley.prediction,
+        targetPoint: volley.targetPoint,
+      });
+      volley.add(projectile);
+      this.projectiles.push(projectile);
+    }
+  }
+
   update(dt) {
-    for (const projectile of [...this.projectiles]) {
-      if (!projectile.active) continue;
-      projectile.update(dt);
+    this.accumulator += dt;
+    const fixed = BALLISTICS.fixedStep;
+    let steps = 0;
+    while (this.accumulator >= fixed && this.volleys.length && steps < BALLISTICS.maxStepsPerFrame) {
+      this.accumulator -= fixed;
+      steps += 1;
+      for (const volley of this.volleys) {
+        this.spawnDueProjectiles(volley);
+        volley.elapsedSteps += 1;
+      }
+      // Newly split fragments begin on the following tick. Resolve payloads
+      // once the entire volley has flown against the same collision board.
+      for (const projectile of [...this.projectiles]) projectile.step(fixed);
+      this.projectiles = this.projectiles.filter((projectile) => projectile.active);
+      this.volleys = this.volleys.filter((volley) => {
+        if (volley.done) this.combat.activeVolleys.delete(volley);
+        return !volley.done;
+      });
     }
-    this.projectiles = this.projectiles.filter((projectile) => projectile.active);
-    this.volleys = this.volleys.filter((volley) => !volley.done);
-    for (const volley of this.volleys) {
-      this.combat.activeVolleys.add(volley);
-    }
-    for (const volley of [...this.combat.activeVolleys]) {
-      if (volley.done) this.combat.activeVolleys.delete(volley);
-    }
+    if (!this.volleys.length) this.accumulator = 0;
   }
 
   getFocusPoint() {
@@ -530,6 +513,7 @@ export class ProjectileSystem {
     }
     this.projectiles.length = 0;
     this.volleys.length = 0;
+    this.accumulator = 0;
     this.combat?.activeVolleys.clear();
   }
 

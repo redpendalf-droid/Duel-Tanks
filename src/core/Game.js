@@ -25,6 +25,7 @@ import {
 } from '../gameplay/BattleRules.js';
 import { snapshotBoard } from '../gameplay/BoardState.js';
 import { CombatSystem } from '../gameplay/CombatSystem.js';
+import { payloadOf } from '../gameplay/WeaponSpec.js';
 import { HazardSystem } from '../gameplay/HazardSystem.js';
 import { AIController } from '../gameplay/AIController.js';
 import { PlayerController } from '../gameplay/PlayerController.js';
@@ -635,8 +636,8 @@ export class Game {
     this.world.effects.muzzleFlash({
       position: muzzlePoint,
       direction,
-      scale: solution.ammo.trail?.flashScale ?? 1,
-      color: solution.ammo.trailColor,
+      scale: solution.ammo.presentation.trail?.flashScale ?? 1,
+      color: solution.ammo.presentation.trailColor,
     });
     for (let i = 0; i < 5; i += 1) {
       this.world.effects.smoke({
@@ -657,7 +658,7 @@ export class Game {
     }
     owner.recoil = 1;
     owner.setActive(false);
-    this.world.cameraRig.addShake(solution.ammo.trail?.shakeScale ?? 0.16);
+    this.world.cameraRig.addShake(solution.ammo.presentation.trail?.shakeScale ?? 0.16);
     this.audio.playShot(solution.ammo, isPlayer ? -0.28 : 0.28);
     this.state = isPlayer ? 'player_firing' : 'enemy_firing';
     // The shop is a menu-like pause and has no phase of its own in the HUD.
@@ -694,16 +695,17 @@ export class Game {
   }
 
   handleImpactFeedback(impact, ammo) {
-    if (!impact) return;
+    if (!impact || impact.trace || impact.type === 'expired') return;
     const pan = clamp(impact.point.x / WORLD.maxX, -0.8, 0.8);
     if (impact.dud) {
       this.audio.playImpact(pan);
       return;
     }
     const destroyed = impact.summary?.destroyed?.length > 0;
-    const intensity = destroyed ? 1.55 : clamp(ammo.blastRadius / 5.2, 0.62, 1.4);
+    const radius = payloadOf(impact.summary?.ammo ?? ammo, 'explosion')?.radius ?? 0;
+    const intensity = destroyed ? 1.55 : clamp(radius / 5.2, 0.62, 1.4);
     this.audio.playExplosion({ intensity, pan });
-    this.world.cameraRig.addShake(0.1 + ammo.blastRadius * 0.026 + (destroyed ? 0.35 : 0));
+    this.world.cameraRig.addShake(0.1 + radius * 0.026 + (destroyed ? 0.35 : 0));
   }
 
   onTankDamaged(payload) {
@@ -807,10 +809,10 @@ export class Game {
    */
   /**
    * A resolved explosion may leave a persistent hazard behind. The catalog
-   * decides: `ammo.hazard` describes the pool, its burn time and its bite.
+   * decides: the hazard payload describes the pool, its burn time and its bite.
    */
   onCombatResolved(summary) {
-    const hazard = summary?.ammo?.hazard;
+    const hazard = payloadOf(summary?.ammo, 'hazard');
     if (!hazard || !summary.point) return;
     this.hazards.spawn({
       position: summary.point,
@@ -1174,7 +1176,7 @@ export class Game {
       ammo: solution.ammo,
     });
     const targetHit = solution.prediction.impacts.some(
-      (impact) => impact.type === 'tank' && impact.tankId === this.enemy.id,
+      (impact) => !impact.trace && impact.type === 'tank' && impact.tankId === this.enemy.id,
     );
     const dud = solution.prediction.impacts.some((impact) => impact.dud);
     const expectedDamage = this.combat.estimateVolleyDamage({
