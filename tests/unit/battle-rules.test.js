@@ -5,8 +5,11 @@ import {
   OUTCOME_REASON,
   bothAlive,
   getMode,
+  isScoredMode,
   resolveOutcome,
   scoreHit,
+  scoreVolley,
+  volleyLimit,
   volleysRemaining,
 } from '../../src/gameplay/BattleRules.js';
 
@@ -103,7 +106,57 @@ describe('resolveOutcome: classic mode', () => {
   });
 });
 
+describe('scoreVolley', () => {
+  const player = { id: 'player' };
+  const enemy = { id: 'enemy' };
+  const hit = (tank, amount, direct = false) => ({ tank, amount, direct });
+  const impact = (hits, ammo = { scoreWeight: 1 }) => ({ summary: { hits, ammo } });
+
+  it('scores the damage the owner dealt, never the damage it took', () => {
+    const result = {
+      owner: player,
+      impacts: [impact([hit(enemy, 40), hit(player, 12, true)])],
+    };
+    expect(scoreVolley(result)).toBe(40);
+  });
+
+  it('adds up every impact of a clustered volley and weights the shell', () => {
+    const result = {
+      owner: enemy,
+      ammo: { scoreWeight: 1 },
+      impacts: [
+        impact([hit(player, 10)], { scoreWeight: 0.5 }),
+        impact([hit(player, 10)], { scoreWeight: 0.5 }),
+        impact([hit(player, 20, true)], { scoreWeight: 1 }),
+      ],
+    };
+    expect(scoreVolley(result)).toBe(5 + 5 + Math.round(20 * COMBAT.directHitMultiplier));
+  });
+
+  it('honours the mode direct bonus', () => {
+    const result = { owner: player, impacts: [impact([hit(enemy, 36, true)])] };
+    expect(scoreVolley(result, { directBonus: 2 })).toBe(72);
+    expect(scoreVolley(result, { directBonus: MODES.classic.scoreDirectBonus })).toBe(
+      Math.round(36 * MODES.classic.scoreDirectBonus),
+    );
+  });
+
+  it('returns zero for misses, empty volleys and malformed results', () => {
+    expect(scoreVolley({ owner: player, impacts: [impact([])] })).toBe(0);
+    expect(scoreVolley({ owner: player, impacts: [{ summary: { hits: [hit(enemy, 0)] } }] })).toBe(0);
+    expect(scoreVolley({ owner: player, impacts: [{}, null, undefined] })).toBe(0);
+    expect(scoreVolley()).toBe(0);
+  });
+});
+
 describe('BattleRules helpers', () => {
+  it('exposes the volley limit of each mode', () => {
+    expect(volleyLimit('duel')).toBe(Infinity);
+    expect(volleyLimit('classic')).toBe(MODES.classic.volleys);
+    expect(isScoredMode('duel')).toBe(false);
+    expect(isScoredMode('classic')).toBe(true);
+  });
+
   it('falls back to the default mode for unknown ids', () => {
     expect(getMode('nope')).toBe(MODES.duel);
     expect(getMode('classic')).toBe(MODES.classic);

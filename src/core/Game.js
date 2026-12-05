@@ -1,10 +1,17 @@
 import * as THREE from 'three';
-import { BALLISTICS, COMBAT, DEFAULT_MODE, IDENTITIES, MOVE, TURN, WORLD } from './GameConfig.js';
+import { BALLISTICS, COMBAT, DEFAULT_MODE, IDENTITIES, MODES, MOVE, TURN, WORLD } from './GameConfig.js';
 import { clamp } from './MathUtils.js';
 import { EventBus } from './EventBus.js';
 import { AMMO, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
 import { simulateShot } from '../gameplay/Ballistics.js';
-import { bothAlive, resolveOutcome } from '../gameplay/BattleRules.js';
+import {
+  OUTCOME_REASON,
+  bothAlive,
+  getMode,
+  isScoredMode,
+  resolveOutcome,
+  scoreVolley,
+} from '../gameplay/BattleRules.js';
 import { CombatSystem } from '../gameplay/CombatSystem.js';
 import { AIController } from '../gameplay/AIController.js';
 import { PlayerController } from '../gameplay/PlayerController.js';
@@ -123,6 +130,7 @@ export class Game {
         adjust: (delta) => this.adjustControls(delta),
         moveStep: (direction) => this.movePlayer(direction),
         readyToFire: () => this.finishMovePhase(),
+        setMode: (modeId) => this.setMode(modeId),
         toggleMute: (muted) => this.audio.setMuted(muted),
       },
       projectToScreen: (point) => this.projectToScreen(point),
@@ -151,6 +159,7 @@ export class Game {
     this.hud.setPhase('menu', { side: 'player', busy: false });
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
+    this.syncMode();
     this.syncHud(true);
 
     this.frame = this.frame.bind(this);
@@ -254,6 +263,7 @@ export class Game {
     this.hud.setMuted(this.audio.muted);
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
+    this.syncMode();
     this.world.cameraRig.reset();
     this.startPlayerTurn(true);
   }
@@ -280,10 +290,14 @@ export class Game {
     this.hud.setPhase('player_move', { side: 'player' });
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
+    const limit = getMode(this.mode).volleys;
+    const volleyLabel = Number.isFinite(limit)
+      ? `ЗАЛП ${String(Math.min(this.volleyIndex + 1, limit)).padStart(2, '0')} / ${limit} · ЦЕЛЬ: ЦЕРБЕР`
+      : `ЗАЛП ${String(this.turn).padStart(2, '0')} · ЦЕЛЬ: ЦЕРБЕР`;
     this.hud.showBanner(
       'ТАКТИЧЕСКИЙ ХОД',
       initial ? 'ВАШ ХОД' : 'ВАШ ХОД',
-      `ЗАЛП ${String(this.turn).padStart(2, '0')} · ЦЕЛЬ: ЦЕРБЕР`,
+      volleyLabel,
       'player',
       2200,
     );
@@ -641,10 +655,23 @@ export class Game {
       this.stats.enemyDamage += damage;
       this.stats.enemyHits += hitTarget ? 1 : 0;
     }
+
+    // Classic mode is decided on points, so scoring rides along with the real
+    // damage bookkeeping: one place, one source of truth (see BattleRules).
+    const points = scoreVolley(result, { directBonus: getMode(this.mode).scoreDirectBonus });
+    if (points > 0) {
+      this.scores[isPlayer ? 'player' : 'enemy'] += points;
+      this.hud.showScoreAward({ point: target.getDamageCenter(), points, own: isPlayer });
+      this.hud.setScores(this.scores, { scored: true });
+    }
   }
 
   switchTurn() {
     if (this.state === 'game_over') return;
+    // A volley is a full pair: the player's shot and the answer to it. The
+    // counter advances before the outcome is checked so the ten-volley mode
+    // ends on the last exchange instead of granting an extra shot.
+    if (this.activeSide === 'enemy') this.volleyIndex += 1;
     if (this.evaluateOutcome().finished) {
       this.finishBattle();
       return;
@@ -701,19 +728,41 @@ export class Game {
       },
     };
     const copy = titles[this.outcome] ?? titles.defeat;
+    const scored = this.outcomeReason === OUTCOME_REASON.points;
+    const stats = [
+      { label: 'ВЫСТРЕЛОВ', value: this.stats.playerShots },
+      { label: 'ПОПАДАНИЙ', value: this.stats.playerHits },
+      { label: 'ТОЧНОСТЬ', value: `${accuracy}%` },
+      { label: 'УРОН', value: this.stats.playerDamage },
+    ];
     this.hud.showResult({
       outcome: this.outcome,
       title: copy.title,
-      eyebrow: copy.eyebrow,
-      sub: copy.sub,
-      stats: [
-        { label: 'ВЫСТРЕЛОВ', value: this.stats.playerShots },
-        { label: 'ПОПАДАНИЙ', value: this.stats.playerHits },
-        { label: 'ТОЧНОСТЬ', value: `${accuracy}%` },
-        { label: 'УРОН', value: this.stats.playerDamage },
-      ],
+      eyebrow: scored ? 'ЗАЛПЫ ОТЫГРАНЫ // СЧЁТ РЕШАЕТ' : copy.eyebrow,
+      sub: scored ? this.scoreSummary() : copy.sub,
+      stats,
+      scoreline: scored
+        ? {
+            label: 'ОЧКИ',
+            player: this.scores.player,
+            enemy: this.scores.enemy,
+            note: `ЗАЛПОВ: ${getMode(this.mode).volleys}`,
+          }
+        : null,
     });
     this.audio.playUi();
+  }
+
+  /** Copy for a match that ran out of volleys instead of armour. */
+  scoreSummary() {
+    const { player, enemy } = this.scores;
+    if (player === enemy) {
+      return `Счёт равный: ${player} : ${enemy}. Залпы отыграны, сектор остался нейтральным.`;
+    }
+    if (player > enemy) {
+      return `Счёт ${player} : ${enemy} в вашу пользу. Все ${getMode(this.mode).volleys} залпов отыграны.`;
+    }
+    return `Счёт ${enemy} : ${player} в пользу противника. Залпы отыграны, сектор потерян.`;
   }
 
   ensureSelectedAmmo() {
@@ -875,9 +924,31 @@ export class Game {
     this.hud.setTargetMarker(screen, screen.visible, distance);
   }
 
+  /** Tells the HUD which victory model is armed and how far the match is. */
+  syncMode() {
+    this.hud.setMode({
+      ...getMode(this.mode),
+      scores: this.scores,
+      volleyIndex: this.volleyIndex,
+      scored: isScoredMode(this.mode),
+    });
+  }
+
+  setMode(modeId) {
+    if (!MODES[modeId] || this.mode === modeId) return;
+    // The victory model is a pre-battle choice only.
+    if (this.state !== 'menu' && this.state !== 'game_over') return;
+    this.mode = modeId;
+    this.audio.playUi();
+    this.hud.log(`РЕЖИМ: ${MODES[modeId].title}`, 'neutral');
+    this.syncMode();
+    this.syncHud(true);
+  }
+
   syncHud(force = false) {
     this.hud.syncTank(this.player, 'player');
     this.hud.syncTank(this.enemy, 'enemy');
+    this.hud.setVolley(this.volleyIndex, { limit: getMode(this.mode).volleys });
     if (force) {
       this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
       this.hud.setControlValues(this.playerAim);

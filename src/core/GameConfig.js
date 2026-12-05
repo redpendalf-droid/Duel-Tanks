@@ -139,6 +139,8 @@ export const MODES = Object.freeze({
     short: 'ДУЭЛЬ',
     volleys: Infinity,
     scoreDirectBonus: 1.25,
+    tagline: 'Бой до полного уничтожения машины',
+    rule: 'БРОНЯ РЕШАЕТ',
   }),
   classic: Object.freeze({
     id: 'classic',
@@ -146,7 +148,11 @@ export const MODES = Object.freeze({
     short: 'ОЧКИ',
     volleys: 10,
     scoreDirectBonus: 1.25,
+    tagline: 'Десять залпов, победа по очкам',
+    rule: 'ОЧКИ РЕШАЮТ',
   }),
 });
+
+export const MODE_ORDER = Object.freeze(['duel', 'classic']);
 
 export const DEFAULT_MODE = 'duel';

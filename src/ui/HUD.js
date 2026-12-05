@@ -1,4 +1,5 @@
 import { AMMO_LIST } from '../gameplay/AmmoCatalog.js';
+import { MODES, MODE_ORDER } from '../core/GameConfig.js';
 import { formatNumber } from '../core/MathUtils.js';
 import './styles/hud.css';
 import './styles/overlays.css';
@@ -60,6 +61,7 @@ function tankCard(side, identity) {
       ${healthBar(side)}
       <footer class="tank-card__footer">
         <span>${identity.role}</span>
+        <span class="tank-card__score" data-score="${side}"><small>ОЧКИ</small><b data-score-value>0</b></span>
         <span class="tank-card__state" data-tank-state>ОЖИДАНИЕ</span>
       </footer>
     </article>`;
@@ -91,7 +93,7 @@ export class HUD {
             <span class="brand__mark">${ICONS.target}</span>
             <span class="brand__text"><b>TACTICAL TANK COMBAT</b><small>2.5D · ARTILLERY DUEL</small></span>
           </div>
-          <div class="top-rail__center"><span>СЕКТОР</span><b>07 · АРКТУР</b><i></i><span>ПРОТОКОЛ</span><b>ДУЭЛЬ</b></div>
+          <div class="top-rail__center"><span>СЕКТОР</span><b>07 · АРКТУР</b><i></i><span>ПРОТОКОЛ</span><b id="mode-value">ДУЭЛЬ</b></div>
           <div class="tools">
             <button class="tool-button" type="button" data-action="mute" aria-label="Выключить звук" title="Звук">${ICONS.sound}</button>
             <button class="tool-button" type="button" data-action="help" aria-label="Управление" title="Управление">${ICONS.help}</button>
@@ -101,7 +103,7 @@ export class HUD {
 
         <div class="turn-ribbon" id="turn-ribbon" data-side="player">
           <span class="turn-ribbon__edge"></span>
-          <div class="turn-ribbon__kicker">ТАКТИЧЕСКИЙ ХОД <b id="turn-number">01</b></div>
+          <div class="turn-ribbon__kicker">ТАКТИЧЕСКИЙ ХОД <b id="turn-number">01</b><i class="turn-ribbon__volley" id="volley-slot" hidden></i></div>
           <div class="turn-ribbon__main"><span class="turn-ribbon__diamond"></span><b id="turn-label">ВАШ ХОД</b></div>
           <div class="turn-ribbon__sub" id="turn-sub">СИСТЕМА ГОТОВА · ВЫБЕРИТЕ ОГОНЬ</div>
           <span class="turn-ribbon__edge turn-ribbon__edge--right"></span>
@@ -221,6 +223,17 @@ export class HUD {
             <h1 class="start-screen__title">ДУЭЛЬ<br /><em>БРОНИ</em></h1>
             <p class="start-screen__lead">Два экипажа. Один сектор. Точный расчёт траектории решает исход боя.</p>
             <p class="start-screen__copy">Управляйте углом, мощностью и азимутом орудия. Учитывайте рельеф и выбирайте боеприпас: бронебойный, фугасный или кассетный. Каждое попадание меняет ландшафт.</p>
+            <div class="mode-switch" role="group" aria-label="Режим боя">
+              <span class="mode-switch__label">ПРОТОКОЛ БОЯ</span>
+              <div class="mode-switch__row">
+                ${MODE_ORDER.map((modeId) => {
+                  const mode = MODES[modeId];
+                  return `<button class="mode-option" type="button" data-mode="${modeId}" aria-pressed="false">
+                  <b>${mode.title}</b><small>${mode.tagline}</small>
+                </button>`;
+                }).join('')}
+              </div>
+            </div>
             <div class="start-screen__actions">
               <button class="start-button" type="button" id="start-button">
                 <span class="start-button__icon">${ICONS.target}</span>
@@ -230,7 +243,7 @@ export class HUD {
               <button class="ghost-button" type="button" data-action="help">УПРАВЛЕНИЕ</button>
             </div>
             <div class="start-screen__specs">
-              <div><span>РЕЖИМ</span><b>ПОШАГОВАЯ ДУЭЛЬ</b></div>
+              <div><span>РЕЖИМ</span><b id="mode-spec">БРОНЯ РЕШАЕТ</b></div>
               <div><span>ПРОТИВНИК</span><b>ТАКТИЧЕСКИЙ ИИ</b></div>
               <div><span>СНАРЯДОВ</span><b>∞ / 3 / 2</b></div>
             </div>
@@ -295,6 +308,7 @@ export class HUD {
           <span class="result-screen__eyebrow" id="result-eyebrow">ОПЕРАЦИЯ ЗАВЕРШЕНА</span>
           <h2 class="result-screen__title" id="result-title">ПОБЕДА</h2>
           <p class="result-screen__sub" id="result-sub">Противник уничтожен. Сектор под контролем.</p>
+          <div class="result-screen__scoreline" id="result-scoreline" hidden></div>
           <div class="result-screen__stats" id="result-stats"></div>
           <div class="result-screen__actions">
             <button class="start-button" type="button" id="result-restart">
@@ -396,6 +410,14 @@ export class HUD {
       this.actions.readyToFire();
     });
 
+    this.root.querySelectorAll('[data-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        // Drop focus: a focused button would swallow the next Space/FIRE key.
+        button.blur();
+        this.actions.setMode(button.dataset.mode);
+      });
+    });
+
     for (const [key, input] of Object.entries(this.inputs)) {
       input.addEventListener('input', () => {
         const value = Number(input.value);
@@ -409,9 +431,17 @@ export class HUD {
         this.closeHelp();
         return;
       }
+      // Enter belongs to the start button while the menu is up; any other
+      // focused button (e.g. a mode card) handles its own activation.
+      const focused = event.target;
+      const ownsEnter =
+        focused instanceof HTMLElement &&
+        Boolean(focused.closest('button')) &&
+        focused.id !== 'start-button';
       if (
         event.key === 'Enter' &&
         this.startVisible &&
+        !ownsEnter &&
         !this.helpModal.classList.contains('is-visible')
       ) {
         event.preventDefault();
@@ -461,6 +491,52 @@ export class HUD {
   setTurn(turn, side) {
     this.q('#turn-number').textContent = String(turn).padStart(2, '0');
     this.turnRibbon.dataset.side = side;
+  }
+
+  /**
+   * Arms the HUD with a victory model: the protocol label, the start-screen
+   * selector, the score slots and the volley counter all read from one call.
+   */
+  setMode({ id, title, short, rule, volleys, volleyIndex = 0, scores = {}, scored = false } = {}) {
+    this.mode = id;
+    this.scored = scored;
+    this.q('#mode-value').textContent = short ?? title ?? '';
+    this.q('#mode-spec').textContent = rule ?? '';
+    this.root.querySelectorAll('[data-mode]').forEach((button) => {
+      const active = button.dataset.mode === id;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    this.hud.classList.toggle('is-scored', scored);
+    this.setVolley(volleyIndex, { limit: volleys });
+    this.setScores(scores);
+  }
+
+  /** "ЗАЛП 03 / 10" in the turn ribbon; a duel has no volley counter. */
+  setVolley(volleyIndex = 0, { limit = Infinity } = {}) {
+    const slot = this.q('#volley-slot');
+    if (!Number.isFinite(limit)) {
+      slot.hidden = true;
+      slot.textContent = '';
+      return;
+    }
+    const played = Math.min(Math.max(0, volleyIndex), limit);
+    slot.hidden = false;
+    slot.textContent = ` · ЗАЛП ${String(Math.min(played + 1, limit)).padStart(2, '0')} / ${limit}`;
+  }
+
+  setScores({ player = 0, enemy = 0 } = {}) {
+    for (const [side, value] of Object.entries({ player, enemy })) {
+      const slot = this.q(`[data-score="${side}"]`);
+      const node = slot?.querySelector('[data-score-value]');
+      if (node) node.textContent = formatNumber(value);
+    }
+  }
+
+  /** Floating "+36 ОЧКИ" popup, only where points actually decide the match. */
+  showScoreAward({ point, points, own = true } = {}) {
+    if (!points || !this.scored) return;
+    this.spawnDamageNumber(point, points, { score: true, enemy: !own });
   }
 
   setPhase(phase, { side = 'player', title, sub, busy = true } = {}) {
@@ -758,15 +834,17 @@ export class HUD {
     );
   }
 
-  spawnDamageNumber(point, amount, { direct, blocked, self, enemy }) {
+  spawnDamageNumber(point, amount, { direct, blocked, self, enemy, score = false, label } = {}) {
     const screen = this.projectToScreen?.(point);
     if (!screen || !screen.visible) return;
     const el = document.createElement('div');
     el.className = 'damage-number';
+    if (score) el.classList.add('is-score');
     if (direct) el.classList.add('is-direct');
     if (blocked) el.classList.add('is-blocked');
     if (enemy) el.classList.add('is-enemy');
-    el.innerHTML = `<b>−${formatNumber(amount)}</b><span>${direct ? 'ПРЯМОЕ ПОПАДАНИЕ' : blocked ? 'УКРЫТИЕ' : 'ОСКОЛКИ'}</span>`;
+    const caption = label ?? (score ? 'ОЧКИ' : direct ? 'ПРЯМОЕ ПОПАДАНИЕ' : blocked ? 'УКРЫТИЕ' : 'ОСКОЛКИ');
+    el.innerHTML = `<b>${score ? '+' : '−'}${formatNumber(amount)}</b><span>${caption}</span>`;
     el.style.left = `${screen.x}px`;
     el.style.top = `${screen.y}px`;
     this.damageLayer.appendChild(el);
@@ -784,13 +862,25 @@ export class HUD {
     if (distance !== null) this.q('#target-range').textContent = `${String(Math.round(distance)).padStart(3, '0')} М`;
   }
 
-  showResult({ outcome, title, sub, eyebrow, stats }) {
+  showResult({ outcome, title, sub, eyebrow, stats, scoreline = null }) {
     this.resultScreen.classList.add('is-visible');
     this.resultScreen.dataset.outcome = outcome;
     this.resultScreen.setAttribute('aria-hidden', 'false');
     this.q('#result-eyebrow').textContent = eyebrow ?? 'ОПЕРАЦИЯ ЗАВЕРШЕНА';
     this.q('#result-title').textContent = title;
     this.q('#result-sub').textContent = sub;
+    // A scored match gets its own scoreline above the per-shot statistics.
+    const scoreRoot = this.q('#result-scoreline');
+    if (scoreline) {
+      scoreRoot.hidden = false;
+      scoreRoot.innerHTML =
+        `<span>${scoreline.label ?? 'ОЧКИ'}</span><b>${formatNumber(scoreline.player)}</b>` +
+        `<i>:</i><b>${formatNumber(scoreline.enemy)}</b>` +
+        (scoreline.note ? `<small>${scoreline.note}</small>` : '');
+    } else {
+      scoreRoot.hidden = true;
+      scoreRoot.innerHTML = '';
+    }
     const statsRoot = this.q('#result-stats');
     statsRoot.innerHTML = stats
       .map(
@@ -812,6 +902,7 @@ export class HUD {
     this.hideBanner();
     this.closeHelp();
     this.setMoveState();
+    this.setScores();
     this.hud.classList.remove('is-free-view');
     this.logList.innerHTML = '';
     this.damageLayer.innerHTML = '';

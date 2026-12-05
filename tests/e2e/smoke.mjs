@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright-core';
-import { COMBAT, MOVE, WORLD } from '../../src/core/GameConfig.js';
+import { COMBAT, MODES, MOVE, WORLD } from '../../src/core/GameConfig.js';
 import { AMMO } from '../../src/gameplay/AmmoCatalog.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -170,7 +170,37 @@ async function run() {
     assert.equal(menu.state, 'menu');
     assert.equal(menu.startVisible, true);
 
+    // --- phase 2: the victory model is a pre-battle choice ---------------
+    const menuModes = await page.evaluate(() => ({
+      options: [...document.querySelectorAll('.mode-option')].map((button) => button.dataset.mode),
+      active: [...document.querySelectorAll('.mode-option.is-active')].map((button) => button.dataset.mode),
+      protocol: document.querySelector('#mode-value').textContent,
+      spec: document.querySelector('#mode-spec').textContent,
+    }));
+    assert.deepEqual(menuModes.options, ['duel', 'classic']);
+    assert.deepEqual(menuModes.active, ['duel'], 'The duel model is armed by default');
+    assert.equal(menuModes.protocol, 'ДУЭЛЬ');
+
+    await page.press('.mode-option[data-mode="classic"]', 'Enter');
+    const classicMenu = await page.evaluate(() => ({
+      mode: window.__game.mode,
+      state: window.__game.state,
+      startVisible: window.__game.hud.startVisible,
+      pressed: document.querySelector('.mode-option[data-mode="classic"]').getAttribute('aria-pressed'),
+      spec: document.querySelector('#mode-spec').textContent,
+    }));
+    assert.equal(classicMenu.mode, 'classic');
+    assert.equal(classicMenu.state, 'menu', 'Enter on a mode card must not start the battle');
+    assert.equal(classicMenu.startVisible, true);
+    assert.equal(classicMenu.pressed, 'true');
+    assert.equal(classicMenu.spec, 'ОЧКИ РЕШАЮТ');
+
+    await page.press('.mode-option[data-mode="duel"]', 'Enter');
+    const backToDuel = await page.evaluate(() => window.__game.mode);
+    assert.equal(backToDuel, 'duel', 'The selector must switch back');
+
     // Enter must launch the battle, and must not leak into PlayerController as FIRE.
+    await page.focus('#start-button');
     await page.keyboard.press('Enter');
     // The turn opens on manoeuvre: steps first, gunnery afterwards.
     await page.waitForFunction(() => window.__game.state === 'player_move');
@@ -186,6 +216,16 @@ async function run() {
     const openingX = started.prediction.impacts[0].point.x;
     assert.ok(openingX > 0 && openingX < WORLD.maxX, `Opening shot landed at x=${openingX}`);
     assert.equal(started.mode, 'duel');
+    const duelHud = await page.evaluate(() => ({
+      scored: document.querySelector('#hud').classList.contains('is-scored'),
+      volleyHidden: document.querySelector('#volley-slot').hidden,
+      slotDisplay: getComputedStyle(document.querySelector('.tank-card__score')).display,
+      protocol: document.querySelector('#mode-value').textContent,
+    }));
+    assert.equal(duelHud.scored, false);
+    assert.equal(duelHud.volleyHidden, true, 'A duel has no volley counter');
+    assert.equal(duelHud.slotDisplay, 'none', 'A duel does not show a scoreboard');
+    assert.equal(duelHud.protocol, 'ДУЭЛЬ');
     assert.equal(started.move.steps, MOVE.stepsPerRound, 'A turn starts with a full step budget');
     assert.equal(started.move.isMoving, false);
 
@@ -336,6 +376,17 @@ async function run() {
     assert.equal(restarted.turn, 1);
     assert.equal(restarted.stats.playerShots, 0);
 
+    // The duel ignores the volley counter even when it is far past the limit.
+    const duelGuard = await page.evaluate(() => {
+      const game = window.__game;
+      game.volleyIndex = 99;
+      const decision = game.evaluateOutcome();
+      game.volleyIndex = 0;
+      return { finished: decision.finished, reason: decision.reason };
+    });
+    assert.equal(duelGuard.finished, false, 'A duel is decided by armour, not by volleys');
+    assert.equal(duelGuard.reason, 'ongoing');
+
     // Ammunition and aim can be prepared during manoeuvre; firing needs gunnery.
     await page.evaluate(() => window.__TANK_GAME__.setControls({ elevation: 10, power: 100, ammo: 'cluster' }));
     const dudPrediction = await stateSnapshot(page);
@@ -383,9 +434,130 @@ async function run() {
     assert.equal(afterResultRestart.health[1], COMBAT.maxHealth);
     assert.equal(afterResultRestart.turn, 1);
 
+    // --- phase 2: classic 10-volley scoring ------------------------------
+    await page.goto(`${url}?test=1`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.__TANK_GAME__), null, { timeout: 15000 });
+    await page.waitForSelector('#start-button', { state: 'visible' });
+    await page.click('.mode-option[data-mode="classic"]');
+    const classicHudBefore = await page.evaluate(() => ({
+      protocol: document.querySelector('#mode-value').textContent,
+      spec: document.querySelector('#mode-spec').textContent,
+      scored: document.querySelector('#hud').classList.contains('is-scored'),
+      slots: [...document.querySelectorAll('.tank-card__score')].map((node) => getComputedStyle(node).display),
+    }));
+    assert.equal(classicHudBefore.protocol, 'ОЧКИ');
+    assert.equal(classicHudBefore.spec, 'ОЧКИ РЕШАЮТ');
+    assert.equal(classicHudBefore.scored, true);
+    assert.ok(
+      classicHudBefore.slots.every((display) => display !== 'none'),
+      `Both crews must show a scoreboard: ${classicHudBefore.slots}`,
+    );
+
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__game.state === 'player_move');
+    const classicStart = await stateSnapshot(page);
+    assert.equal(classicStart.mode, 'classic');
+    assert.equal(classicStart.volleyIndex, 0);
+    assert.deepEqual(classicStart.scores, { player: 0, enemy: 0 });
+    const classicRibbon = await page.evaluate(() => ({
+      hidden: document.querySelector('#volley-slot').hidden,
+      text: document.querySelector('#volley-slot').textContent,
+    }));
+    assert.equal(classicRibbon.hidden, false);
+    assert.match(classicRibbon.text, /ЗАЛП 01 \/ 10/);
+
+    // A direct hit scores: damage x the direct bonus x the shell weight.
+    await page.evaluate(() => window.__TANK_GAME__.readyToFire());
+    await page.evaluate(() => window.__TANK_GAME__.setControls({ elevation: 52, power: 57, ammo: 'standard' }));
+    await page.evaluate(() => window.__TANK_GAME__.fire());
+    await advanceUntil(page, (game) => game.lastVolley?.owner?.id === 'player');
+    const scoredVolley = await stateSnapshot(page);
+    const directDamage = Math.round(AMMO.standard.damage * COMBAT.directHitMultiplier);
+    assert.equal(scoredVolley.lastVolley.impacts[0].tankId, 'enemy');
+    assert.equal(scoredVolley.scores.player, Math.round(directDamage * MODES.classic.scoreDirectBonus));
+    assert.equal(scoredVolley.scores.enemy, 0, 'The enemy has not answered yet');
+
+    // A volley is a pair: the counter only advances once the answer has landed.
+    await advanceUntil(page, (game) => game.state === 'player_move' && game.volleyIndex === 1);
+    const paired = await stateSnapshot(page);
+    assert.equal(paired.stats.enemyShots, 1, 'The enemy answer closes the volley');
+    assert.equal(paired.turn, 3, 'The next player turn opens after the pair');
+    const slotScores = await page.evaluate(() => ({
+      player: document.querySelector('[data-score="player"] [data-score-value]').textContent,
+      enemy: document.querySelector('[data-score="enemy"] [data-score-value]').textContent,
+    }));
+    assert.equal(slotScores.player, String(paired.scores.player));
+    assert.equal(slotScores.enemy, String(paired.scores.enemy));
+
+    // Ten volleys, then the score decides: nothing may be destroyed for this.
+    const limit = MODES.classic.volleys;
+    const tenthVolley = await page.evaluate(
+      ({ volleyLimit, maxHealth, lead }) => {
+        const game = window.__game;
+        game.player.health = maxHealth;
+        game.enemy.health = maxHealth;
+        game.volleyIndex = volleyLimit - 1;
+        game.scores.player = lead;
+        game.scores.enemy = 0;
+        game.syncMode();
+        game.advance(0.05, { render: false });
+        const armed = { state: game.state, volleyIndex: game.volleyIndex };
+        window.__TANK_GAME__.readyToFire();
+        window.__TANK_GAME__.fire();
+        return {
+          armed,
+          state: game.state,
+          shots: game.stats.playerShots,
+          volleyIndex: game.volleyIndex,
+          scores: { ...game.scores },
+        };
+      },
+      { volleyLimit: limit, maxHealth: COMBAT.maxHealth, lead: 400 },
+    );
+    assert.equal(tenthVolley.armed.state, 'player_move', 'The tenth turn opens on manoeuvre');
+    assert.equal(tenthVolley.state, 'player_firing', `The tenth volley must be in the air: ${JSON.stringify(tenthVolley)}`);
+    // Simulated time only: a headless software renderer cannot be trusted to
+    // deliver enough animation frames for a whole volley pair.
+    await advanceUntil(
+      page,
+      (game) =>
+        game.state === 'game_over' && game.hud.resultScreen.classList.contains('is-visible'),
+      60,
+    );
+    const pointsResult = await page.evaluate(() => ({
+      state: window.__game.state,
+      outcome: window.__game.outcome,
+      reason: window.__game.outcomeReason,
+      volleyIndex: window.__game.volleyIndex,
+      scores: { ...window.__game.scores },
+      health: [window.__game.player.health, window.__game.enemy.health],
+      eyebrow: document.querySelector('#result-eyebrow').textContent,
+      sub: document.querySelector('#result-sub').textContent,
+      scoreline: document.querySelector('#result-scoreline').textContent,
+      scorelineHidden: document.querySelector('#result-scoreline').hidden,
+      stats: [...document.querySelectorAll('#result-stats > div')].length,
+    }));
+    assert.equal(pointsResult.state, 'game_over');
+    assert.equal(pointsResult.reason, 'points', 'The match must end on points, not on destruction');
+    assert.equal(pointsResult.outcome, 'victory');
+    assert.equal(pointsResult.volleyIndex, limit, 'The counter stops exactly on the limit');
+    assert.ok(
+      pointsResult.health.every((hp) => hp > 0 && hp <= COMBAT.maxHealth),
+      `Both crews must survive a points decision: ${pointsResult.health}`,
+    );
+    assert.match(pointsResult.eyebrow, /СЧЁТ РЕШАЕТ/);
+    assert.equal(pointsResult.scorelineHidden, false);
+    assert.match(pointsResult.scoreline, /ОЧКИ/);
+    assert.ok(
+      pointsResult.scoreline.includes(String(pointsResult.scores.player)),
+      `Scoreline must show the final score: ${pointsResult.scoreline}`,
+    );
+    assert.match(pointsResult.sub, /Залпов отыграны|залпов отыграны/);
+    assert.equal(pointsResult.stats, 4, 'The shot statistics stay a four-column grid');
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu -> Enter start -> manoeuvre steps -> gunnery -> preview/live parity -> AI turn -> restart -> cluster dud -> result -> keyboard restart.',
+      'E2E smoke passed: menu modes -> Enter start -> manoeuvre steps -> gunnery -> preview/live parity -> AI turn -> restart -> cluster dud -> result -> keyboard restart -> classic points decision.',
     );
   } finally {
     await browser?.close().catch(() => {});

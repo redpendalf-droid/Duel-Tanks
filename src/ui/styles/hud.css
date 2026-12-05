@@ -420,6 +420,29 @@
   font-weight: 600;
 }
 
+/* Points only matter in a scored mode, so the slot stays hidden otherwise. */
+.tank-card__score {
+  display: none;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.hud.is-scored .tank-card__score {
+  display: inline-flex;
+}
+
+.tank-card__score small {
+  font-size: 6.5px;
+  letter-spacing: 0.14em;
+}
+
+.tank-card__score b {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--gold);
+}
+
 /* ------------------------------------------------------------------ */
 /* Turn ribbon                                                         */
 /* ------------------------------------------------------------------ */
@@ -475,6 +498,14 @@
   color: var(--side-accent);
   margin-left: 4px;
   font-weight: 600;
+}
+
+.turn-ribbon__volley {
+  margin-left: 7px;
+  font-style: normal;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  color: var(--ink-faint);
 }
 
 .turn-ribbon__main {
@@ -1535,6 +1566,16 @@ kbd {
 
 .damage-number.is-blocked span {
   color: #899a94;
+}
+
+/* Score award rides the same popup, tinted by the scoring side. */
+.damage-number.is-score b {
+  font-size: 24px;
+}
+
+.damage-number.is-score span {
+  color: inherit;
+  opacity: 0.85;
 }
 
 @keyframes damage-rise {

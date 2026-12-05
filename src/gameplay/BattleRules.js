@@ -33,6 +33,38 @@ export function scoreHit(hit, ammo, { directBonus = COMBAT.directHitMultiplier }
   return Math.round(amount * proximity * (Number(ammo?.scoreWeight) || 1));
 }
 
+/**
+ * Points earned by one completed volley. Every hit the owner landed on the
+ * opposing hull scores; self-damage never does, so a suicidal cluster cannot
+ * buy points.
+ *
+ * @param {{impacts?:Array, owner?:object, ammo?:object}} result  volley result
+ */
+export function scoreVolley(result = {}, { directBonus } = {}) {
+  const owner = result.owner ?? null;
+  let total = 0;
+  for (const impact of result.impacts ?? []) {
+    const summary = impact?.summary;
+    if (!summary) continue;
+    const ammo = summary.ammo ?? result.ammo ?? null;
+    for (const hit of summary.hits ?? []) {
+      if (owner && hit?.tank === owner) continue;
+      total += scoreHit(hit, ammo, { directBonus });
+    }
+  }
+  return total;
+}
+
+/** Volley limit of a mode, or Infinity when the match is not scored by volleys. */
+export function volleyLimit(modeId) {
+  return getMode(modeId).volleys;
+}
+
+/** True when the mode ends on a volley limit and is decided on points. */
+export function isScoredMode(modeId) {
+  return Number.isFinite(volleyLimit(modeId));
+}
+
 export function bothAlive(alive) {
   return Boolean(alive?.player && alive?.enemy);
 }
