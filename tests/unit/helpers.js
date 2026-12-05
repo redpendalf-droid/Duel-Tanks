@@ -130,15 +130,17 @@ export function createTank({
     inventory,
     parts: { groups },
     aim: { elevation: 52, azimuth: 0 },
+    // Positions are read through `this` so a test may move a hull and have
+    // every query follow it, exactly like the real Tank parts do.
     getHitBox() {
       return {
-        min: { x: x - width / 2, y: 0, z: z - width / 2 },
-        max: { x: x + width / 2, y: height, z: z + width / 2 },
+        min: { x: this.x - width / 2, y: 0, z: this.z - width / 2 },
+        max: { x: this.x + width / 2, y: height, z: this.z + width / 2 },
       };
     },
     /** Real Vector3: CombatSystem measures distances with `distanceTo`. */
     getDamageCenter() {
-      return new THREE.Vector3(x, height * 0.5, z);
+      return new THREE.Vector3(this.x, height * 0.5, this.z);
     },
     getHealthRatio() {
       return Math.max(0, Math.min(1, this.health / this.maxHealth));
@@ -165,7 +167,7 @@ export function createTank({
     getMuzzleState() {
       // directionFromAngles owns the degree->radian conversion.
       return {
-        origin: { x, y: height + 0.6, z },
+        origin: { x: this.x, y: height + 0.6, z: this.z },
         direction: directionFromAngles(this.aim.elevation, this.aim.azimuth, 1),
       };
     },
@@ -175,6 +177,17 @@ export function createTank({
       this.aim.azimuth = azimuth;
     },
     snapAim() {},
+    /**
+     * Mirrors the hull contract `Game.applyVolleyImpulses` looks for. The
+     * stand-in records the payload but keeps its position: combat scenarios
+     * rely on hulls that do not wander off.
+     */
+    impulses: [],
+    applyImpulse(impulse) {
+      if (!this.alive) return false;
+      this.impulses.push(impulse);
+      return true;
+    },
   };
 }
 

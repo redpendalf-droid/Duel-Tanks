@@ -1,0 +1,418 @@
+import * as THREE from 'three';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BALLISTICS, WORLD } from '../../src/core/GameConfig.js';
+import { getAmmo, getStageAmmo, powerToSpeed } from '../../src/gameplay/AmmoCatalog.js';
+import {
+  advanceProjectile,
+  createProjectileState,
+  directionFromAngles,
+  simulateShot,
+} from '../../src/gameplay/Ballistics.js';
+import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
+import { HazardSystem } from '../../src/gameplay/HazardSystem.js';
+import { Terrain } from '../../src/world/Terrain.js';
+import { createHeightfield, createTank, installCanvasStub } from './helpers.js';
+
+const noop = () => {};
+let restoreCanvas = () => {};
+
+beforeAll(() => {
+  // The builder deforms a real heightfield, and Terrain paints a texture.
+  restoreCanvas = installCanvasStub();
+});
+
+afterAll(() => {
+  restoreCanvas();
+});
+
+/**
+ * A battle on the analytic heightfield, which is all ballistics needs, or on
+ * the real deformable Terrain when a test has to look at the ground itself.
+ */
+function createBattle({
+  real = false,
+  ground = 0,
+  ridge = 0,
+  ridgeWidth = 12,
+  shooterX = -40,
+  targetX = 14,
+} = {}) {
+  const terrain = real
+    ? new Terrain(new THREE.Scene(), {})
+    : createHeightfield({ ground, ridge, ridgeWidth });
+  const shooter = createTank({ id: 'player', x: shooterX, z: 0, height: 2.4 });
+  const target = createTank({ id: 'enemy', x: targetX, z: 0, height: 2.4 });
+  const tanks = [shooter, target];
+  const events = [];
+  const effects = {
+    explosion: noop,
+    smoke: noop,
+    trail: noop,
+    airburst: noop,
+    addLight: noop,
+    flame: noop,
+  };
+  const bus = { emit: (type, payload) => events.push({ type, payload }), on() {} };
+  const combat = new CombatSystem({ terrain, tanks, effects, scenery: null, bus });
+  const hazards = new HazardSystem({ scene: new THREE.Scene(), terrain, tanks, combat, effects, bus });
+  return { terrain, shooter, target, tanks, effects, bus, events, combat, hazards };
+}
+
+function makeShot(battle, ammo, elevation = 40, power = 70) {
+  return {
+    position: {
+      x: battle.shooter.x,
+      y: battle.shooter.getMuzzleState().origin.y,
+      z: battle.shooter.z,
+    },
+    direction: directionFromAngles(elevation, 0, 1),
+    speed: powerToSpeed(power, ammo, BALLISTICS),
+    ammo,
+  };
+}
+
+function contextOf(battle) {
+  return { terrain: battle.terrain, tanks: battle.tanks };
+}
+
+/** Raw fixed-step flight: the preview's sampling is too coarse for turn tests. */
+function flyRaw(battle, shot, { targetPoint = null, steps = 900 } = {}) {
+  const ammo = shot.ammo;
+  const state = createProjectileState({
+    position: shot.position,
+    direction: shot.direction,
+    speed: shot.speed,
+    gravity: WORLD.gravity * (ammo.gravityScale ?? 1),
+    ammo,
+  });
+  const path = [];
+  for (let index = 0; index < steps; index += 1) {
+    const velocity = { ...state.velocity };
+    const event = advanceProjectile(state, BALLISTICS.fixedStep, {
+      context: contextOf(battle),
+      ammo,
+      ignoreTankId: battle.shooter.id,
+      targetPoint,
+    });
+    path.push({
+      x: state.position.x,
+      y: state.position.y,
+      z: state.position.z,
+      vx: velocity.x,
+      vy: velocity.y,
+      event,
+    });
+    if (event) break;
+  }
+  return path;
+}
+
+function flightDistance(index) {
+  return BALLISTICS.fixedStep * index;
+}
+
+function distanceToHull(point, hull) {
+  const center = hull.getDamageCenter();
+  return Math.hypot(point.x - center.x, point.y - center.y, point.z - center.z);
+}
+
+describe('seeker lock', () => {
+  const ammo = getAmmo('seeker');
+
+  it('flies straight until the hull enters the capture radius, then corrects', () => {
+    const battle = createBattle();
+    const shot = makeShot(battle, ammo, 34, 66);
+    const center = battle.target.getDamageCenter();
+    const free = flyRaw(battle, shot);
+    const locked = flyRaw(battle, shot, { targetPoint: center });
+
+    const distances = free.map((step) => distanceToHull(step, battle.target));
+    const entered = distances.findIndex((distance) => distance <= ammo.homing.captureRadius);
+    let firstCorrection = -1;
+    for (let index = 0; index < Math.min(free.length, locked.length); index += 1) {
+      if (free[index].x !== locked[index].x || free[index].y !== locked[index].y) {
+        firstCorrection = index;
+        break;
+      }
+    }
+
+    // Outside the capture radius the lock is silent, and the declared delay has
+    // to pass before the first correction regardless.
+    expect(entered).toBeGreaterThan(0);
+    expect(firstCorrection).toBeGreaterThanOrEqual(Math.ceil(ammo.homing.startDelay / BALLISTICS.fixedStep));
+    expect(firstCorrection).toBeGreaterThanOrEqual(entered);
+    expect(firstCorrection).toBeLessThanOrEqual(entered + 2);
+  });
+
+  it('turns a plain miss into a hit', () => {
+    const battle = createBattle();
+    const shot = makeShot(battle, ammo, 20, 60);
+    const center = battle.target.getDamageCenter();
+    const free = simulateShot({ shot, context: contextOf(battle), ignoreTankId: battle.shooter.id });
+    const locked = simulateShot({
+      shot,
+      context: contextOf(battle),
+      ignoreTankId: battle.shooter.id,
+      targetPoint: center,
+    });
+    const freeMiss = distanceToHull(free.impacts[0].point, battle.target);
+    const lockedHit = distanceToHull(locked.impacts[0].point, battle.target);
+    expect(freeMiss).toBeGreaterThan(ammo.blastRadius * 2);
+    expect(lockedHit).toBeLessThan(ammo.blastRadius);
+    // The lock is what makes the difference: without it the same shot is a miss.
+    expect(
+      battle.combat.estimateVolleyDamage({
+        impacts: locked.impacts,
+        ammo,
+        targetTank: battle.target,
+      }),
+    ).toBeGreaterThan(0);
+  });
+
+  it('is bit-for-bit repeatable with a lock', () => {
+    const first = createBattle();
+    const second = createBattle();
+    const centreA = first.target.getDamageCenter();
+    const centreB = second.target.getDamageCenter();
+    const one = flyRaw(first, makeShot(first, ammo, 40, 72), { targetPoint: centreA });
+    const two = flyRaw(second, makeShot(second, ammo, 40, 72), { targetPoint: centreB });
+    expect(two.map((step) => [step.x, step.y, step.z])).toEqual(
+      one.map((step) => [step.x, step.y, step.z]),
+    );
+  });
+
+  it('never bends the horizontal speed of an unlocked shell', () => {
+    const battle = createBattle();
+    // 34 degrees and 66 power is a shot the lock actually grabs.
+    const free = flyRaw(battle, makeShot(battle, ammo, 34, 66));
+    const locked = flyRaw(battle, makeShot(battle, ammo, 34, 66), {
+      targetPoint: battle.target.getDamageCenter(),
+    });
+    const spread = (path) => {
+      const values = path.map((step) => step.vx);
+      return Math.max(...values) - Math.min(...values);
+    };
+    expect(spread(free)).toBeLessThan(1e-12);
+    expect(spread(locked)).toBeGreaterThan(1);
+  });
+});
+
+describe('shrapnel staged tree', () => {
+  const ammo = getAmmo('shrapnel');
+
+  it('walks the declared tree: three fragments, three splinters each', () => {
+    const battle = createBattle();
+    const preview = simulateShot({
+      shot: makeShot(battle, ammo, 44, 74),
+      context: contextOf(battle),
+      ignoreTankId: battle.shooter.id,
+      targetPoint: battle.target.getDamageCenter(),
+    });
+    const stages = preview.bombletPaths.map((path) => path.stage);
+    expect(stages.filter((stage) => stage === 1)).toHaveLength(ammo.stages[0].count);
+    expect(stages.filter((stage) => stage === 2)).toHaveLength(
+      ammo.stages[0].count * ammo.stages[1].count,
+    );
+    expect(preview.splitPoint).not.toBeNull();
+    expect(preview.impacts.every((impact) => impact.stage >= 1)).toBe(true);
+  });
+
+  it('is bit-for-bit repeatable across two levels of splitting', () => {
+    const battle = createBattle();
+    const shot = makeShot(battle, ammo, 44, 74);
+    const once = simulateShot({ shot, context: contextOf(battle), ignoreTankId: battle.shooter.id });
+    const twice = simulateShot({ shot, context: contextOf(battle), ignoreTankId: battle.shooter.id });
+    expect(JSON.stringify(twice.impacts)).toBe(JSON.stringify(once.impacts));
+    expect(JSON.stringify(twice.bombletPaths.map((path) => path.stage))).toBe(
+      JSON.stringify(once.bombletPaths.map((path) => path.stage)),
+    );
+  });
+
+  it('chips a healthy hull instead of deleting it', () => {
+    const battle = createBattle();
+    let best = 0;
+    for (let elevation = 30; elevation <= 70; elevation += 5) {
+      for (let power = 50; power <= 95; power += 5) {
+        const preview = simulateShot({
+          shot: makeShot(battle, ammo, elevation, power),
+          context: contextOf(battle),
+          ignoreTankId: battle.shooter.id,
+        });
+        best = Math.max(
+          best,
+          battle.combat.estimateVolleyDamage({
+            impacts: preview.impacts,
+            ammo,
+            targetTank: battle.target,
+          }),
+        );
+      }
+    }
+    expect(best).toBeGreaterThan(0);
+    expect(best).toBeLessThan(battle.target.maxHealth * 0.6);
+    // Every generation is scaled down, so a splinter bites softer than the
+    // fragment that dropped it.
+    expect(getStageAmmo(ammo, 1).damage).toBeGreaterThan(getStageAmmo(ammo, 2).damage);
+    expect(getStageAmmo(ammo, 1).blastRadius).toBeGreaterThan(getStageAmmo(ammo, 2).blastRadius);
+  });
+});
+
+describe('builder terrain', () => {
+  const ammo = getAmmo('builder');
+
+  it('piles earth instead of digging a crater', () => {
+    const battle = createBattle({ real: true });
+    const pristine = battle.terrain.heightAt(0, 0);
+    const summary = battle.combat.resolveExplosion({
+      position: { x: 0, y: pristine, z: 0 },
+      ammo,
+      ownerTank: battle.shooter,
+    });
+
+    expect(summary.crater).toBe(true);
+    expect(battle.terrain.moundCount).toBe(1);
+    expect(battle.terrain.craterCount).toBe(0);
+    expect(battle.terrain.heightAt(0, 0) - pristine).toBeCloseTo(ammo.terrain.height, 1);
+    const raised = battle.events.filter((event) => event.type === 'terrain:raised');
+    expect(raised).toHaveLength(1);
+    expect(raised[0].payload.height).toBeCloseTo(ammo.terrain.height, 1);
+    expect(raised[0].payload.radius).toBeCloseTo(ammo.craterRadius * ammo.terrain.radiusScale, 1);
+    expect(battle.events.some((event) => event.type === 'terrain:crater')).toBe(false);
+  });
+
+  it('piles less earth when the shell bursts high above the ground', () => {
+    const ground = createBattle({ real: true });
+    const sky = createBattle({ real: true });
+    const groundBase = ground.terrain.heightAt(0, 0);
+    const skyBase = sky.terrain.heightAt(0, 0);
+    ground.combat.resolveExplosion({
+      position: { x: 0, y: groundBase, z: 0 },
+      ammo,
+      ownerTank: ground.shooter,
+    });
+    sky.combat.resolveExplosion({
+      position: { x: 0, y: skyBase + 4.5, z: 0 },
+      ammo,
+      ownerTank: sky.shooter,
+    });
+    const fullRise = ground.terrain.heightAt(0, 0) - groundBase;
+    const skyRise = sky.terrain.heightAt(0, 0) - skyBase;
+    // `craterStrength = 1 - height / 9`, so a 4.5 m high burst piles half.
+    expect(fullRise).toBeGreaterThan(skyRise);
+    expect(skyRise / fullRise).toBeCloseTo(0.5, 1);
+  });
+
+  it('stacks two walls on top of each other', () => {
+    const battle = createBattle({ real: true });
+    const pristine = battle.terrain.heightAt(0, 0);
+    const heights = [];
+    for (let shot = 0; shot < 2; shot += 1) {
+      battle.combat.resolveExplosion({
+        position: { x: 0, y: battle.terrain.heightAt(0, 0), z: 0 },
+        ammo,
+        ownerTank: battle.shooter,
+      });
+      heights.push(battle.terrain.heightAt(0, 0));
+    }
+    expect(battle.terrain.moundCount).toBe(2);
+    expect(heights[0] - pristine).toBeCloseTo(ammo.terrain.height, 1);
+    expect(heights[1] - heights[0]).toBeGreaterThan(ammo.terrain.height * 0.5);
+    expect(Number.isFinite(heights[1])).toBe(true);
+  });
+});
+
+describe('napalm zones', () => {
+  it('spawns a burning pool from the resolved explosion', () => {
+    const battle = createBattle({ targetX: 0 });
+    const ammo = getAmmo('napalm');
+    const summary = battle.combat.resolveExplosion({
+      position: { x: 0, y: battle.terrain.heightAt(0, 0), z: 0 },
+      ammo,
+      ownerTank: battle.shooter,
+    });
+
+    // The summary carries exactly what the hazard system is fed.
+    expect(summary.ammo.hazard).toBe(ammo.hazard);
+    expect(summary.point.x).toBe(0);
+    expect(summary.owner).toBe(battle.shooter);
+
+    const zone = battle.hazards.spawn({
+      position: summary.point,
+      ammo: summary.ammo,
+      ownerTank: summary.owner,
+    });
+    expect(battle.hazards.zones).toHaveLength(1);
+    expect(zone.damagePerTurn).toBe(ammo.hazard.damagePerTurn);
+    const health = battle.target.health;
+    battle.hazards.tickTurn();
+    expect(battle.target.health).toBeLessThan(health);
+  });
+
+  it('leaves no fire behind when the shell carries no hazard block', () => {
+    const battle = createBattle({ targetX: 0 });
+    const ammo = getAmmo('standard');
+    const summary = battle.combat.resolveExplosion({
+      position: { x: 0, y: battle.terrain.heightAt(0, 0), z: 0 },
+      ammo,
+      ownerTank: battle.shooter,
+    });
+    expect(summary.ammo.hazard).toBeUndefined();
+    expect(battle.hazards.spawn({ position: summary.point, ammo: summary.ammo })).toBeNull();
+    expect(battle.hazards.zones).toHaveLength(0);
+  });
+});
+
+describe('jumpjets impulses', () => {
+  const ammo = getAmmo('jumpjets');
+
+  it('collects a push for hulls inside the wave and moves nobody yet', () => {
+    const battle = createBattle({ targetX: 3 });
+    const before = battle.target.x;
+    const summary = battle.combat.resolveExplosion({
+      position: { x: 0, y: battle.terrain.heightAt(0, 0), z: 0 },
+      ammo,
+      ownerTank: battle.shooter,
+    });
+
+    expect(summary.impulses).toHaveLength(1);
+    const impulse = summary.impulses[0];
+    expect(impulse.tank).toBe(battle.target);
+    expect(impulse.horizontal).toBeGreaterThan(0);
+    expect(impulse.horizontal).toBeLessThanOrEqual(ammo.impulse.horizontal);
+    expect(impulse.vertical).toBeLessThanOrEqual(ammo.impulse.vertical);
+    // The blast is west of the hull, so the push points east.
+    expect(impulse.directionX).toBeGreaterThan(0.9);
+    // Deferred on purpose: the hull must stay where the simulation put it.
+    expect(battle.target.x).toBe(before);
+
+    // The caller (Game) applies the payload once the volley is over.
+    expect(battle.target.applyImpulse(impulse)).toBe(true);
+    expect(battle.target.impulses).toHaveLength(1);
+  });
+
+  it('falls off with distance and ignores hulls outside the wave', () => {
+    const near = createBattle({ targetX: 1 });
+    const far = createBattle({ targetX: 5.5 });
+    const nearSummary = near.combat.resolveExplosion({
+      position: { x: 0, y: near.terrain.heightAt(0, 0), z: 0 },
+      ammo,
+      ownerTank: near.shooter,
+    });
+    const farSummary = far.combat.resolveExplosion({
+      position: { x: 0, y: far.terrain.heightAt(0, 0), z: 0 },
+      ammo,
+      ownerTank: far.shooter,
+    });
+    expect(nearSummary.impulses[0].horizontal).toBeGreaterThan(farSummary.impulses[0].horizontal);
+    expect(nearSummary.impulses[0].horizontal).toBeGreaterThan(ammo.impulse.horizontal * 0.6);
+    expect(farSummary.impulses[0].horizontal).toBeLessThan(ammo.impulse.horizontal * 0.25);
+
+    const outside = createBattle({ targetX: 30 });
+    const none = outside.combat.resolveExplosion({
+      position: { x: 0, y: outside.terrain.heightAt(0, 0), z: 0 },
+      ammo,
+      ownerTank: outside.shooter,
+    });
+    expect(none.impulses).toHaveLength(0);
+  });
+});
