@@ -847,6 +847,13 @@ export class HUD {
     }
   }
 
+  setFireAction(tank, phase) {
+    const button = this.q('#fire-button');
+    button.disabled = phase !== 'player_aim' || (!tank.buried && tank.canFire === false);
+    button.querySelector('.fire-button__main').textContent = tank.buried ? 'DIG' : 'FIRE';
+    button.querySelector('.fire-button__sub').textContent = tank.buried ? 'РАСКОПАТЬСЯ' : 'ОГОНЬ';
+  }
+
   syncTank(tank, side) {
     const card = this.cards[side];
     if (!card) return;
@@ -870,9 +877,9 @@ export class HUD {
           : 'КРИТИЧЕСКИЙ УРОН';
     status.classList.toggle('is-critical', ratio <= 0.4 || !tank.alive);
     card.classList.toggle('is-destroyed', !tank.alive);
-    card.querySelector('[data-tank-state]').textContent = tank.alive
-      ? card.classList.contains('is-active') ? 'АКТИВЕН' : 'ОЖИДАНИЕ'
-      : 'УНИЧТОЖЕН';
+    const terrainStatus = tank.buried ? 'ЗАСЫПАН' : tank.inTunnel ? 'В НОРЕ' : null;
+    const activeStatus = card.classList.contains('is-active') ? 'АКТИВЕН' : 'ОЖИДАНИЕ';
+    card.querySelector('[data-tank-state]').textContent = tank.alive ? terrainStatus ?? activeStatus : 'УНИЧТОЖЕН';
   }
 
   setPrediction(prediction, { ammo, expectedDamage = 0, targetHit = false, dud = false, from = null } = {}) {

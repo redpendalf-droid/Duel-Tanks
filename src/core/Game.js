@@ -496,6 +496,10 @@ export class Game {
 
   beginEnemySolution() {
     if (this.state !== 'enemy_thinking' || !this.enemy.alive) return;
+    if (this.enemy.buried) {
+      this.excavateTurn(this.enemy);
+      return;
+    }
     this.state = 'enemy_aiming';
     this.hud.setPhase('enemy_aiming', {
       side: 'enemy',
@@ -562,6 +566,10 @@ export class Game {
 
   fireEnemy() {
     if (this.state !== 'enemy_aiming' || !this.enemy.alive || !this.player.alive) return;
+    if (this.enemy.buried) {
+      this.excavateTurn(this.enemy);
+      return;
+    }
     const plan = this.enemyPlan;
     if (!plan) return;
     let ammoId = plan.ammoId;
@@ -1103,6 +1111,19 @@ export class Game {
     this.updatePrediction(0, true);
   }
 
+  excavateTurn(tank) {
+    this.world.terrain.digOut(tank);
+    tank.settle(0, true);
+    this.clearTimers();
+    this.state = 'resolving';
+    const side = tank === this.player ? 'player' : 'enemy';
+    this.hud.setPhase('resolving', { side, sub: 'РАСКОПКИ ВМЕСТО ВЫСТРЕЛА' });
+    this.hud.showBanner('ЗАВАЛ', 'РАСКОПКИ', 'ХОД ПОТРАЧЕН НА РАСЧИСТКУ', 'neutral', TURN.missBannerDuration);
+    this.world.preview.hide();
+    this.syncHud();
+    this.schedule(TURN.volleySettleDelay / 1000, () => this.switchTurn());
+  }
+
   firePlayer() {
     // During manoeuvre the trigger just opens the gunnery phase.
     if (this.state === 'player_move') {
@@ -1110,6 +1131,11 @@ export class Game {
       return;
     }
     if (!this.canPlayerAct()) return;
+    if (this.player.buried) {
+      this.excavateTurn(this.player);
+      return;
+    }
+    if (this.player.canFire === false) return;
     if (!this.player.canUseAmmo(this.selectedAmmo)) {
       this.ensureSelectedAmmo();
       this.hud.log('ВЫБЕРИТЕ ДОСТУПНЫЙ БОЕПРИПАС', 'danger');
@@ -1135,7 +1161,7 @@ export class Game {
     if (!force && !this.predictionDirty && this.predictionTimer > 0) return;
     this.predictionDirty = false;
     this.predictionTimer = PREVIEW.refreshInterval;
-    const solution = this.computeSolution(this.player, this.selectedAmmo, this.playerAim);
+    const solution = this.player.canFire === false ? null : this.computeSolution(this.player, this.selectedAmmo, this.playerAim);
     if (!solution) {
       this.world.preview.hide();
       this.hud.setPrediction(null);
@@ -1223,6 +1249,7 @@ export class Game {
   syncHud(force = false) {
     this.hud.syncTank(this.player, 'player');
     this.hud.syncTank(this.enemy, 'enemy');
+    this.hud.setFireAction?.(this.player, this.state);
     this.hud.setVolley(this.volleyIndex, { limit: getMode(this.mode).volleys });
     if (force) {
       this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
@@ -1266,6 +1293,9 @@ export class Game {
     const wasMoving = this.player.isMoving;
     this.player.update(dt, this.world.effects, this.elapsed);
     this.enemy.update(dt, this.world.effects, this.elapsed);
+    const tunnelTank = this.player.inTunnel ? this.player : this.enemy.inTunnel ? this.enemy : null;
+    this.world.terrain.setCutaway?.(Boolean(tunnelTank));
+    this.world.cameraRig.setTunnelFocus?.(tunnelTank);
     if (wasMoving && !this.player.isMoving) this.onStepFinished();
     this.playerController.update(dt);
     // Keep the dotted arc glued to the hull while it drives.
@@ -1320,6 +1350,9 @@ export class Game {
       id: tank.id,
       health: tank.health,
       alive: tank.alive,
+      buried: Boolean(tank.buried),
+      inTunnel: Boolean(tank.inTunnel),
+      canFire: tank.canFire ?? tank.alive,
       ammo: { ...tank.inventory },
       position: {
         x: tank.model.position.x,

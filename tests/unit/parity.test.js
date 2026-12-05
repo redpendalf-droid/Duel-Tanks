@@ -164,7 +164,7 @@ describe('preview and live projectile parity', () => {
         targetTank: world.target,
       });
       const live = runLive(world, aim.shot, ammo);
-      expect(forecast, `${id} forecast`).toBeGreaterThan(0);
+      expect(forecast > 0, `${id} forecast`).toBe(ammo.damage > 0);
       expect(live.damage, `${id} damage`).toBe(forecast);
     }
   });

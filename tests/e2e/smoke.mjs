@@ -612,9 +612,38 @@ async function run() {
     assert.deepEqual(practice.board.tanks.map((tank) => tank.health), [COMBAT.maxHealth, COMBAT.maxHealth]);
     assert.ok(practice.board.terrain.revision > practiceStart.board.terrain.revision);
 
+    // A buried crew can spend the turn on excavation through the same control
+    // that fires a shell when the cannon is clear.
+    await page.evaluate(() => {
+      const game = window.__game;
+      game.world.terrain.bury(game.player);
+      game.advance(0.1, { render: false });
+      window.__TANK_GAME__.readyToFire();
+    });
+    assert.equal(await page.locator('[data-tank-state]').first().textContent(), 'ЗАСЫПАН');
+    assert.equal(await page.locator('.fire-button__main').textContent(), 'DIG');
+    assert.ok(await page.locator('#fire-button').isEnabled());
+    await page.click('#fire-button');
+    await advanceUntil(page, (game) => game.state === 'player_move' && game.turn > 2);
+    const excavated = await page.evaluate(() => {
+      const game = window.__game;
+      return {
+        tank: game.debugSnapshot().player,
+        terrain: game.debugSnapshot().board.terrain,
+        shots: game.stats.playerShots,
+        cutaway: game.world.terrain.material.transparent,
+      };
+    });
+    assert.equal(excavated.shots, 1);
+    assert.equal(excavated.tank.buried, false);
+    assert.equal(excavated.tank.inTunnel, true);
+    assert.equal(excavated.tank.canFire, true);
+    assert.equal(excavated.cutaway, true);
+    assert.ok(excavated.terrain.voidColumns > 0);
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points and practice.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice and excavation.',
     );
   } finally {
     await browser?.close().catch(() => {});

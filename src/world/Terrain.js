@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PALETTE, TERRAIN, WORLD } from '../core/GameConfig.js';
+import { COMBAT, MOVE, PALETTE, TERRAIN, WORLD } from '../core/GameConfig.js';
 import {
   clamp,
   fbm2D,
@@ -8,6 +8,9 @@ import {
   smoothstep,
 } from '../core/MathUtils.js';
 
+import { TerrainVolume, subtract } from '../gameplay/TerrainVolume.js';
+
+const { volume } = TERRAIN;
 const COLOR = {
   grassLow: new THREE.Color(PALETTE.grassLow),
   grassHigh: new THREE.Color(PALETTE.grassHigh),
@@ -59,6 +62,10 @@ export class Terrain {
     this.group.name = 'Terrain';
     this.scene.add(this.group);
 
+    this.volume = new TerrainVolume({ surface: (x, z) => this.heightAt(x, z), cellX: this.cellX, cellZ: this.cellZ });
+    this.volumeGroup = new THREE.Group();
+    this.volumeGroup.name = 'TerrainVolume';
+    this.group.add(this.volumeGroup);
     this.generateBaseHeightfield();
     this.buildMesh();
     this.buildForeground();
@@ -137,6 +144,209 @@ export class Terrain {
     const bottom = h00 * (1 - fx) + h10 * fx;
     const top = h01 * (1 - fx) + h11 * fx;
     return bottom * (1 - fz) + top * fz;
+  }
+
+  isSolid(x, y, z) {
+    return this.volume?.isSolid(x, y, z) ?? y <= this.heightAt(x, z);
+  }
+
+  materialAt(x, y, z) {
+    if (this.volume?.wallAt(x, y, z)) return 'rock';
+    if (!this.isSolid(x, y, z)) return null;
+    const [ix, iz] = this.volume.indices(x, z);
+    const index = this.getVertexIndex(clamp(ix, 0, this.verticesX - 1), clamp(iz, 0, this.verticesZ - 1));
+    if (this.built[index] > 0.1) return 'packed-earth';
+    return y <= TERRAIN.floor ? 'rock' : 'earth';
+  }
+
+  firstWallHit(from, to) {
+    return this.volume?.firstWallHit(from, to) ?? null;
+  }
+
+  lineOfSight(from, to) {
+    if (this.firstWallHit(from, to) !== null) return false;
+    const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    const { nearLimit, groundClearance } = COMBAT.lineOfSight;
+    if (distance < nearLimit) return !this.isSolid((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
+    const steps = Math.ceil(distance / volume.sampleSpacing);
+    for (let i = 1; i < steps; i += 1) {
+      const t = i / steps;
+      if (this.volume.isSolid(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, from.z + (to.z - from.z) * t, groundClearance)) return false;
+    }
+    return true;
+  }
+
+  /** Select the nearest reachable floor, with space for the hull above it. */
+  tankSupport(x, z, previousY, maxChange = Infinity) {
+    const surface = this.heightAt(x, z);
+    const candidates = [surface, ...this.volume.voids(x, z).map(([low]) => low).filter((low) => low < surface)];
+    candidates.sort((a, b) => Math.abs(a + volume.hullSkin - previousY) - Math.abs(b + volume.hullSkin - previousY));
+    for (const floor of candidates) {
+      const y = floor + volume.hullSkin;
+      if (Math.abs(y - previousY) > maxChange) continue;
+      const center = y + volume.hullCenter;
+      const inTunnel = center < surface && this.volume.isVoid(x, center, z);
+      if (floor === surface && this.volume.isVoid(x, surface, z)) continue;
+      if (this.volume.isSolid(x, y + volume.hullHeight, z)) continue;
+      if (floor < surface && this.volume.voids(x, z).some(([low, high]) => low === floor && high < y + volume.hullHeight && high < surface)) continue;
+      return { y, inTunnel, belowSurface: floor < surface };
+    }
+    return null;
+  }
+
+  /** A swept step follows the same floor that Tank.settle uses in the animation. */
+  tankStep(from, to) {
+    if (!this.volume) return undefined;
+    if (this.volume.columns.size === 0 && this.volume.walls.length === 0) return undefined;
+    const distance = Math.hypot(to.x - from.x, to.z - from.z);
+    const steps = Math.max(1, Math.ceil(distance / volume.sampleSpacing));
+    let y = from.y ?? this.heightAt(from.x, from.z) + volume.hullSkin;
+    let usesTunnel = false;
+    for (let i = 0; i <= steps; i += 1) {
+      const x = from.x + (to.x - from.x) * i / steps;
+      const z = from.z + (to.z - from.z) * i / steps;
+      const support = this.tankSupport(x, z, y, i === 0 ? MOVE.maxDrop : MOVE.maxRise / 3);
+      if (!support) return false;
+      y = support.y;
+      if (this.volume.walls.some(({ min, max }) => x + volume.hullHalfLength >= min.x && x - volume.hullHalfLength <= max.x && z + volume.hullHalfWidth >= min.z && z - volume.hullHalfWidth <= max.z && y <= max.y && y + volume.hullHeight >= min.y)) return false;
+      if (!support.belowSurface) continue;
+      usesTunnel = true;
+      for (const dx of [-volume.hullHalfLength, 0, volume.hullHalfLength]) {
+        for (const dz of [-volume.hullHalfWidth, volume.hullHalfWidth]) {
+          // The tracks and hull pitch with the ramp, so their ends may be
+          // above or below the floor at the centre of the vehicle.
+          const corner = this.tankSupport(x + dx, z + dz, y, Math.abs(dx) * MOVE.maxSlope + MOVE.maxDrop);
+          if (!corner) return false;
+        }
+      }
+    }
+    return usesTunnel ? true : undefined;
+  }
+
+  carveTunnel(path, radius, options) {
+    if (!this.volume.carveTunnel(path, radius, options)) return false;
+    this.volumeChanged();
+    return true;
+  }
+
+  /** The drill opens a driveable ramp along its underground path. */
+  drillTunnel(path) {
+    if (path.length === 0) return false;
+    const entry = path[0];
+    const entrance = this.heightAt(entry.x, entry.z);
+    let distance = 0;
+    const ramp = path.map((point, i) => {
+      if (i > 0) distance += Math.hypot(point.x - path[i - 1].x, point.z - path[i - 1].z);
+      const bottom = Math.max(TERRAIN.floor, entrance - distance * volume.tunnelRampSlope, point.y - volume.hullSkin);
+      return { ...point, y: bottom + volume.tunnelHeight / 2 };
+    });
+    return this.carveTunnel(ramp, volume.tunnelCarveRadius, { height: volume.tunnelHeight, followFloor: true });
+  }
+
+  raiseWall(x, z, height, thickness = volume.wallThickness, width = volume.wallWidth) {
+    const wall = this.volume.raiseWall(x, z, height, thickness, width);
+    if (wall) this.volumeChanged();
+    return wall;
+  }
+
+  collapse(point, radius) {
+    if (!this.volume.collapse(point, radius)) return false;
+    this.volumeChanged();
+    return true;
+  }
+
+  clearAround(point, radius) {
+    const wallRemoved = this.volume.clearWalls(point, radius);
+    const excavated = this.volume.carveTunnel([point], radius);
+    if (wallRemoved || excavated) this.volumeChanged();
+    return wallRemoved || excavated;
+  }
+
+  bury(tank) {
+    return this.addMound({ x: tank.x, z: tank.z }, volume.excavationRadius, volume.hullHeight * 1.5);
+  }
+
+  digOut(tank) {
+    return this.clearAround({ x: tank.x, y: tank.baseY + volume.hullCenter, z: tank.z }, volume.excavationRadius);
+  }
+
+  volumeChanged() {
+    this.revision += 1;
+    this.updateVolumeGeometry();
+  }
+
+  setCutaway(enabled) {
+    if (this.material.transparent === enabled) return;
+    this.material.transparent = enabled;
+    this.material.opacity = enabled ? 0.42 : 1;
+    this.material.depthWrite = !enabled;
+    this.material.needsUpdate = true;
+  }
+
+  updateVolumeGeometry() {
+    if (!this.volumeGroup) return;
+    for (const child of [...this.volumeGroup.children]) {
+      child.geometry.dispose();
+      child.material.dispose();
+      child.removeFromParent();
+    }
+    if (this.volume.columns.size === 0) this.geometry.setIndex(new THREE.BufferAttribute(this.surfaceIndices, 1));
+    const surface = [];
+    const cavities = [];
+    const quad = (a, b, c, d) => cavities.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (let iz = 0; this.volume.columns.size > 0 && iz < this.segmentsZ; iz += 1) {
+      for (let ix = 0; ix < this.segmentsX; ix += 1) {
+        const intervals = this.volume.intervals(ix, iz);
+        const { x, z } = this.volume.center(ix, iz);
+        const h = this.heightAt(x, z);
+        if (!intervals.some(([low, high]) => low < h && high > h)) {
+          const offset = (iz * this.segmentsX + ix) * 6;
+          for (let i = 0; i < 6; i += 1) surface.push(this.surfaceIndices[offset + i]);
+        }
+        if (intervals.length === 0) continue;
+        const x0 = x - this.cellX / 2;
+        const x1 = x + this.cellX / 2;
+        const z0 = z - this.cellZ / 2;
+        const z1 = z + this.cellZ / 2;
+        for (const [low, high] of intervals) {
+          if (low >= h) continue;
+          const top = Math.min(high, h);
+          quad([x0, low, z0], [x0, low, z1], [x1, low, z1], [x1, low, z0]);
+          if (high < h) quad([x0, high, z0], [x1, high, z0], [x1, high, z1], [x0, high, z1]);
+          const sides = [
+            [-1, 0, x0, z1, x0, z0], [1, 0, x1, z0, x1, z1],
+            [0, -1, x0, z0, x1, z0], [0, 1, x1, z1, x0, z1],
+          ];
+          for (const [dx, dz, ax, az, bx, bz] of sides) {
+            let exposed = [[low, top]];
+            for (const [a, b] of this.volume.intervals(ix + dx, iz + dz)) exposed = subtract(exposed, a, b);
+            const neighbor = this.volume.center(ix + dx, iz + dz);
+            const neighborHeight = this.heightAt(neighbor.x, neighbor.z);
+            for (const [a, b] of exposed) {
+              const ceiling = Math.min(b, neighborHeight);
+              if (ceiling > a) quad([ax, a, az], [bx, a, bz], [bx, ceiling, bz], [ax, ceiling, az]);
+            }
+          }
+        }
+      }
+    }
+    if (surface.length > 0) this.geometry.setIndex(surface);
+    if (cavities.length > 0) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(cavities, 3));
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x584331, roughness: 1 }));
+      mesh.name = 'TunnelInterior';
+      this.volumeGroup.add(mesh);
+    }
+    for (const { min, max } of this.volume.walls) {
+      const geometry = new THREE.BoxGeometry(max.x - min.x, max.y - min.y, max.z - min.z);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x997e61, roughness: 0.95 }));
+      mesh.name = 'TerrainWall';
+      mesh.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2);
+      mesh.receiveShadow = true;
+      this.volumeGroup.add(mesh);
+    }
   }
 
   slopeAt(x, z, sampleDistance = 1.1) {
@@ -266,6 +476,7 @@ export class Terrain {
     this.mesh.frustumCulled = false;
     this.group.add(this.mesh);
 
+    this.surfaceIndices = indices;
     this.geometry = geometry;
     this.material = material;
     this.needsColorUpdate = false;
@@ -523,13 +734,20 @@ export class Terrain {
       }
     }
 
+    const wallRemoved = this.volume?.clearWalls({ ...point, y: point.y ?? this.heightAt(point.x, point.z) }, safeRadius);
     this.craterCount += 1;
     this.revision += 1;
     this.updateGeometry();
+    if (wallRemoved || this.volume?.columns.size) this.updateVolumeGeometry();
     return { x: point.x, y: this.heightAt(point.x, point.z), z: point.z };
   }
 
   reset() {
+    if (this.volume) {
+      this.volume.columns.clear();
+      this.volume.walls = [];
+      this.setCutaway(false);
+    }
     this.heights.set(this.baseHeights);
     this.scorch.fill(0);
     this.built.fill(0);
@@ -537,6 +755,7 @@ export class Terrain {
     this.moundCount = 0;
     this.revision += 1;
     this.updateGeometry();
+    this.updateVolumeGeometry();
   }
 
   /**
@@ -561,6 +780,12 @@ export class Terrain {
     const izStart = clamp(Math.floor((minZ - WORLD.minZ) / this.cellZ), 0, this.verticesZ - 1);
     const izEnd = clamp(Math.ceil((maxZ - WORLD.minZ) / this.cellZ), 0, this.verticesZ - 1);
 
+    const affectedVoids = [];
+    for (const [key, intervals] of this.volume?.columns ?? []) {
+      const cell = this.volume.center(...key.split(',').map(Number));
+      if (Math.hypot(cell.x - point.x, cell.z - point.z) >= skirtRadius) continue;
+      affectedVoids.push({ key, intervals, cell, before: this.heightAt(cell.x, cell.z) });
+    }
     let raised = 0;
     for (let iz = izStart; iz <= izEnd; iz += 1) {
       for (let ix = ixStart; ix <= ixEnd; ix += 1) {
@@ -594,9 +819,15 @@ export class Terrain {
       }
     }
 
+    for (const { key, intervals, cell, before } of affectedVoids) {
+      const next = subtract(intervals, before, this.heightAt(cell.x, cell.z));
+      if (next.length > 0) this.volume.columns.set(key, next);
+      else this.volume.columns.delete(key);
+    }
     this.moundCount += 1;
     this.revision += 1;
     this.updateGeometry();
+    if (this.volume?.columns.size || affectedVoids.length) this.updateVolumeGeometry();
     return {
       x: point.x,
       y: this.heightAt(point.x, point.z),
@@ -608,6 +839,9 @@ export class Terrain {
   }
 
   dispose() {
+    this.volume.columns.clear();
+    this.volume.walls = [];
+    this.updateVolumeGeometry();
     this.geometry?.dispose();
     this.material?.map?.dispose();
     this.material?.dispose();

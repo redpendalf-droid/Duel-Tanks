@@ -23,6 +23,20 @@ export const TERRAIN = Object.freeze({
   floor: -2.2,
   ceiling: 27,
   minDeformationRadius: 0.8,
+  volume: Object.freeze({
+    sampleSpacing: 0.25,
+    wallThickness: 0.75,
+    wallWidth: 9,
+    hullHalfLength: 2.35,
+    hullHalfWidth: 1.5,
+    hullHeight: 3.58,
+    hullSkin: 0.1,
+    hullCenter: 1.75,
+    tunnelRampSlope: 0.76,
+    tunnelCarveRadius: 4.5,
+    tunnelHeight: 4.25,
+    excavationRadius: 6,
+  }),
   crater: Object.freeze({
     scorchRadiusScale: 1.55, falloff: 1.45, innerRimCenter: 0.92, innerRimWidth: 0.22,
     innerRimHeight: 0.16, outerRimRadius: 1.35, outerRimCenter: 0.98,
@@ -81,7 +95,6 @@ export const BALLISTICS = Object.freeze({
   boundaryMargin: 0.8,
   crossingRefinements: 9,
   crestSamples: 3,
-  crestRefinements: 7,
   maxStepsPerFrame: 240,
   bounce: Object.freeze({ restitution: 0.55, friction: 0.78, skin: 0.06 }),
   roll: Object.freeze({

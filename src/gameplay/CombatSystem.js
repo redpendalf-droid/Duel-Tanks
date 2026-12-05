@@ -26,6 +26,7 @@ export class CombatSystem {
   }
 
   hasLineOfSight(from, to) {
+    if (this.terrain.lineOfSight) return this.terrain.lineOfSight(from, to);
     const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
     const { nearLimit, minSamples, maxSamples, sampleSpacing, groundClearance } = COMBAT.lineOfSight;
     if (distance < nearLimit) return true;
@@ -108,6 +109,7 @@ export class CombatSystem {
     directTankId = null,
     underground = false,
     source = null,
+    tunnelPath = null,
   }) {
     const blastPoint = new THREE.Vector3(position.x, position.y, position.z);
     _blastCenter.copy(blastPoint);
@@ -133,6 +135,12 @@ export class CombatSystem {
           height: moundHeight,
           ammo,
         });
+      } else if (terrainMode === 'wall') {
+        crater = Boolean(this.terrain.raiseWall?.(blastPoint.x, blastPoint.z, ammo.terrain.height));
+      } else if (terrainMode === 'clear') {
+        crater = Boolean(this.terrain.clearAround?.(blastPoint, ammo.craterRadius));
+      } else if (terrainMode === 'tunnel' && this.terrain.drillTunnel) {
+        crater = tunnelPath ? this.terrain.drillTunnel(tunnelPath) : false;
       } else {
         this.terrain.carveCrater(
           blastPoint,

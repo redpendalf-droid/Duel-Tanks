@@ -1,4 +1,4 @@
-import { BALLISTICS, WORLD } from '../core/GameConfig.js';
+import { BALLISTICS, TERRAIN, WORLD } from '../core/GameConfig.js';
 import { clamp } from '../core/MathUtils.js';
 
 /**
@@ -200,67 +200,40 @@ export function findCollision(state, context, ignoreTankId = null) {
 
   let best = findTankCollision(state, context, ignoreTankId);
 
-  const prevDelta = previous.y - terrainHeightAt(context, previous.x, previous.z);
-  const nextDelta = position.y - terrainHeightAt(context, position.x, position.z);
+  const solid = (point) => context.terrain.isSolid?.(point.x, point.y, point.z)
+    ?? point.y <= terrainHeightAt(context, point.x, point.z);
+  const wallTime = context.terrain.firstWallHit?.(previous, position);
+  if (wallTime != null && (!best || wallTime <= best.t)) {
+    best = { type: 'terrain', t: wallTime, time: state.time, point: pointAt(previous, position, wallTime), wall: true };
+  }
 
-  if (prevDelta <= 0) {
-    if (!best || best.t > 0) {
-      best = {
-        type: 'terrain',
-        t: 0,
-        time: state.time,
-        point: { ...previous },
-        surface: terrainHeightAt(context, previous.x, previous.z),
-      };
-    }
-  } else if (nextDelta <= 0) {
-    let low = 0;
-    let high = 1;
-    for (let i = 0; i < BALLISTICS.crossingRefinements; i += 1) {
-      const mid = (low + high) * 0.5;
-      const point = pointAt(previous, position, mid);
-      if (point.y - terrainHeightAt(context, point.x, point.z) <= 0) high = mid;
-      else low = mid;
-    }
-    const t = high;
-    if (!best || t < best.t) {
-      const point = pointAt(previous, position, t);
-      best = {
-        type: 'terrain',
-        t,
-        time: state.time - (1 - t) * (state.time - (state.time - BALLISTICS.fixedStep)),
-        point,
-        surface: terrainHeightAt(context, point.x, point.z),
-      };
-    }
-  } else {
-    // Additional samples catch a sharp crest between two above-ground points.
-    const spacing = 1 / (BALLISTICS.crestSamples + 1);
-    for (let sample = 1; sample <= BALLISTICS.crestSamples; sample += 1) {
-      const t = sample * spacing;
-      const point = pointAt(previous, position, t);
-      if (point.y - terrainHeightAt(context, point.x, point.z) <= 0) {
-        let low = Math.max(0, t - spacing);
-        let high = t;
-        for (let i = 0; i < BALLISTICS.crestRefinements; i += 1) {
-          const mid = (low + high) * 0.5;
-          const samplePoint = pointAt(previous, position, mid);
-          if (samplePoint.y - terrainHeightAt(context, samplePoint.x, samplePoint.z) <= 0) high = mid;
-          else low = mid;
-        }
-        if (!best || high < best.t) {
-          const hitPoint = pointAt(previous, position, high);
-          best = {
-            type: 'terrain',
-            t: high,
-            time: state.time,
-            point: hitPoint,
-            surface: terrainHeightAt(context, hitPoint.x, hitPoint.z),
-          };
-        }
-        break;
+  const volumeActive = context.terrain.volume?.columns.size > 0;
+  const segmentLength = volumeActive ? Math.hypot(position.x - previous.x, position.y - previous.y, position.z - previous.z) : 0;
+  const samples = Math.max(BALLISTICS.crestSamples + 1, Math.ceil(segmentLength / TERRAIN.volume.sampleSpacing));
+  const limit = best?.t ?? 1;
+  let previousT = 0;
+  for (let i = 0; i <= samples; i += 1) {
+    const t = Math.min(i / samples, limit);
+    const point = pointAt(previous, position, t);
+    if (solid(point)) {
+      let low = previousT;
+      let high = t;
+      for (let j = 0; j < BALLISTICS.crossingRefinements; j += 1) {
+        const mid = (low + high) / 2;
+        if (solid(pointAt(previous, position, mid))) high = mid;
+        else low = mid;
       }
+      if (!best || high < best.t) {
+        const hitPoint = pointAt(previous, position, high);
+        return {
+          type: 'terrain', t: high, time: state.time - (1 - high) * BALLISTICS.fixedStep,
+          point: hitPoint, surface: terrainHeightAt(context, hitPoint.x, hitPoint.z),
+        };
+      }
+      break;
     }
+    if (t === limit) break;
+    previousT = t;
   }
 
   return best;
@@ -393,6 +366,10 @@ function stepRollingPhase(state, dt, runtime) {
     return { type: 'impact', collision: { type: 'out', point: { ...state.position }, time: state.time } };
   }
   const tankHit = findTankCollision(state, context, ignoreTankId);
+  const wallTime = terrain.firstWallHit?.(state.previous, state.position);
+  if (wallTime != null && (!tankHit || wallTime <= tankHit.t)) {
+    return { type: 'impact', collision: { type: 'terrain', t: wallTime, time: state.time, point: pointAt(state.previous, state.position, wallTime), wall: true, rolled: true } };
+  }
   if (tankHit) return { type: 'impact', collision: { ...tankHit, rolled: true } };
   if (state.rollLeft <= 0 || state.rollSteps >= maxSteps || speed <= minSpeed) {
     return { type: 'impact', collision: terrainImpact(state, terrain, { rolled: true }) };
@@ -476,7 +453,7 @@ export function advanceProjectile(state, dt, runtime = {}) {
 
   const collision = findCollision(state, context, ignoreTankId);
   if (!collision) return null;
-  if (collision.type !== 'terrain') return { type: 'impact', collision };
+  if (collision.type !== 'terrain' || collision.wall) return { type: 'impact', collision };
 
   if (behavior === 'ricochet' && applyBounce(state, collision, ammo, context.terrain)) {
     return { type: 'bounce', collision, count: state.bounceLeft };

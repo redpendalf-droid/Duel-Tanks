@@ -26,6 +26,7 @@ export class CameraRig {
     // Midpoint of the two hulls; the camera eases toward it so a tank that
     // drives off its platform never leaves the frame.
     this.followTargetX = 0;
+    this.tunnelFocus = null;
     this.defeatFocus = new THREE.Vector3(0, 8, 0);
     this.distanceScale = 1;
     this.lookAt = new THREE.Vector3(0, CAMERA.targetHeight, 0);
@@ -67,6 +68,10 @@ export class CameraRig {
   /** Asks the rig to keep this world x-coordinate comfortably in frame. */
   setFollowTarget(x) {
     this.followTargetX = Number.isFinite(x) ? x : 0;
+  }
+
+  setTunnelFocus(tank) {
+    this.tunnelFocus = tank;
   }
 
   addShake(amount) {
@@ -115,6 +120,13 @@ export class CameraRig {
       _cameraBase.y -= this.pointer.y * 0.9;
       _targetBase.x += this.pointer.x * 0.7 + followX;
 
+      if (this.tunnelFocus && !this.hasFlightFocus) {
+        _targetBase.x = this.tunnelFocus.x;
+        _targetBase.y = this.tunnelFocus.baseY + 2;
+        _cameraBase.x = this.tunnelFocus.x * 0.65;
+        _cameraBase.z *= 0.84;
+      }
+
       if (this.hasFlightFocus) {
         const focusedX = clamp(this.flightFocus.x * 0.18, -15, 15);
         _cameraBase.x += focusedX;
@@ -159,6 +171,7 @@ export class CameraRig {
 
   reset() {
     this.followTargetX = 0;
+    this.tunnelFocus = null;
     this.mode = 'gameplay';
     this.trauma = 0;
     this.roll = 0;

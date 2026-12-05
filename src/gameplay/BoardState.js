@@ -15,6 +15,8 @@ export function snapshotBoard({ terrain, tanks, hazards, scores, volleyIndex }) 
       revision: terrain.revision,
       craterCount: terrain.craterCount,
       moundCount: terrain.moundCount,
+      voidColumns: terrain.volume?.columns.size ?? 0,
+      wallCount: terrain.volume?.walls.length ?? 0,
     },
     tanks: tanks.map((tank) => ({
       id: tank.id,
@@ -22,6 +24,9 @@ export function snapshotBoard({ terrain, tanks, hazards, scores, volleyIndex }) 
       facing: tank.facingSign,
       alive: tank.alive,
       health: tank.health,
+      buried: Boolean(tank.buried),
+      inTunnel: Boolean(tank.inTunnel),
+      canFire: tank.canFire ?? tank.alive,
     })),
     hazards: hazards.state(),
     score: { ...scores },

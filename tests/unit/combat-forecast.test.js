@@ -47,7 +47,7 @@ describe('CombatSystem forecasts', () => {
         impactType: 'terrain',
       }).totalDamage;
       expect(forecast, id).toBe(live);
-      expect(forecast, id).toBeGreaterThan(0);
+      expect(forecast > 0, id).toBe(ammo.damage > 0);
     }
   });
 

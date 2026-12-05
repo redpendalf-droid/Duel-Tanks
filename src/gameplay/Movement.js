@@ -1,9 +1,8 @@
 import { MOVE, WORLD } from '../core/GameConfig.js';
 
 /**
- * Movement rules. Everything here is pure: it only reads a heightfield through
- * `heightAt`/`slopeAt`, so the exact same predicate drives the player's step
- * button, the AI and the unit tests.
+ * The same walkability predicate drives the player's step button and the AI.
+ * Volume-aware terrain also checks the swept path and tunnel clearance.
  *
  * A tank drives along its facing axis only; each step is one `MOVE.stepDistance`
  * long and is refused unless the destination is walkable ground.
@@ -104,16 +103,20 @@ export function canStepTo({
   const travel = Math.hypot(to.x - from.x, to.z - from.z);
   if (travel > distance + 1e-6) return false;
 
-  const footprint = sampleFootprint(terrain, to.x, to.z);
-  if (footprint.steepest > MOVE.maxSlope) return false;
-  if (footprint.rise > MOVE.maxRise) return false;
+  const volumeStep = terrain.tankStep?.(from, to);
+  if (volumeStep === false) return false;
+  if (!volumeStep) {
+    const footprint = sampleFootprint(terrain, to.x, to.z);
+    if (footprint.steepest > MOVE.maxSlope) return false;
+    if (footprint.rise > MOVE.maxRise) return false;
 
-  if (travel > 1e-6) {
-    const rise = Math.abs(terrain.heightAt(to.x, to.z) - terrain.heightAt(from.x, from.z));
-    if (rise / travel > MOVE.maxSlopePerStep) return false;
+    if (travel > 1e-6) {
+      const rise = Math.abs(terrain.heightAt(to.x, to.z) - terrain.heightAt(from.x, from.z));
+      if (rise / travel > MOVE.maxSlopePerStep) return false;
+    }
+
+    if (!hasWalkableExit(terrain, to.x, to.z, facingSign)) return false;
   }
-
-  if (!hasWalkableExit(terrain, to.x, to.z, facingSign)) return false;
 
   for (const opponent of opponents) {
     if (!opponent || opponent.alive === false) continue;
@@ -128,7 +131,7 @@ export function canStepTo({
 
 /** Convenience wrapper: can the tank step `direction` (+1 forward, -1 back)? */
 export function canStep(tank, direction) {
-  if (!tank || tank.isMoving) return false;
+  if (!tank || tank.isMoving || tank.buried || tank.isAirborne) return false;
   if ((tank.moveSteps ?? 0) <= 0) return false;
   const to = stepTarget({
     x: tank.x,
@@ -138,7 +141,7 @@ export function canStep(tank, direction) {
   });
   return canStepTo({
     terrain: tank.terrain,
-    from: { x: tank.x, z: tank.z },
+    from: { x: tank.x, y: tank.baseY, z: tank.z },
     to,
     facingSign: tank.facingSign ?? 1,
     opponents: tank.opponents ?? [],

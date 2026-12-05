@@ -55,10 +55,10 @@ describe('ammo catalog', () => {
       if (ammo.behavior === 'rolling') expect(ammo.roll.distance).toBeGreaterThan(0);
       if (ammo.behavior === 'digging') expect(ammo.dig.depth).toBeGreaterThan(0);
       expect(['impact', 'apex']).toContain(ammo.fuse);
-      expect(ammo.damage).toBeGreaterThan(0);
+      expect(ammo.damage).toBeGreaterThanOrEqual(0);
       expect(ammo.blastRadius).toBeGreaterThan(0);
       expect(ammo.craterRadius).toBeGreaterThan(0);
-      expect(ammo.stats.damage).toBeGreaterThan(0);
+      expect(ammo.stats.damage > 0).toBe(ammo.damage > 0);
       expect(ammo.scoreWeight).toBeGreaterThan(0);
       expect(ammo.ammoLimit === Infinity || ammo.ammoLimit > 0).toBe(true);
     }

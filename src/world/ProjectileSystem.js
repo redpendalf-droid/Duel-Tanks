@@ -86,6 +86,7 @@ class Projectile {
     // Fragments hit with their own declared strength and colour.
     this.effectiveAmmo = getStageAmmo(ammo, this.stage);
     this.targetPoint = targetPoint;
+    this.tunnelPath = null;
     this.accumulator = 0;
     this.trailDistance = 0;
     this.lastTrailPosition = new THREE.Vector3(state.position.x, state.position.y, state.position.z);
@@ -231,6 +232,7 @@ class Projectile {
         targetPoint: this.targetPoint,
       });
 
+      if (this.tunnelPath) this.tunnelPath.push({ ...(event?.collision?.point ?? this.state.position) });
       if (event) {
         if (event.type === 'bounce') {
           this.onBounce(event);
@@ -238,6 +240,9 @@ class Projectile {
           continue;
         }
         if (event.type === 'transition') {
+          if (event.phase === 'digging' && this.effectiveAmmo.terrain?.mode === 'tunnel') {
+            this.tunnelPath = [{ ...event.collision.point }];
+          }
           this.onTransition(event);
           this.pushPathPoint(this.state.position);
           continue;
@@ -343,6 +348,7 @@ class Projectile {
     };
 
     if (collision.type === 'out') {
+      if (this.tunnelPath) this.system.terrain.drillTunnel?.(this.tunnelPath.slice(0, -1));
       this.volley.remove(this);
       return;
     }
@@ -379,6 +385,7 @@ class Projectile {
       directTankId: collision.tankId ?? null,
       underground: collision.underground === true,
       source: this,
+      tunnelPath: this.tunnelPath,
     });
     impact.summary = summary;
     this.volley.recordImpact(impact);

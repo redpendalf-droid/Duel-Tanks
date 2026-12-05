@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BALLISTICS, COMBAT, MOVE, WORLD } from '../core/GameConfig.js';
+import { BALLISTICS, COMBAT, MOVE, TERRAIN, WORLD } from '../core/GameConfig.js';
 import { clamp, damp, lerp, smoothstep } from '../core/MathUtils.js';
 import { AMMO_ORDER, createAmmoInventory } from '../gameplay/AmmoCatalog.js';
 import { canStep, canStepTo, stepOptions, stepTarget } from '../gameplay/Movement.js';
@@ -133,10 +133,15 @@ export class Tank {
     this.moveT = 1;
   }
 
+  get canFire() {
+    return this.alive && !this.buried && !this.isAirborne;
+  }
+
   canStepTo(x, z) {
+    if (this.buried || this.isAirborne) return false;
     return canStepTo({
       terrain: this.terrain,
-      from: { x: this.x, z: this.z },
+      from: { x: this.x, y: this.baseY, z: this.z },
       to: { x, z },
       facingSign: this.facingSign,
       opponents: this.opponents,
@@ -261,12 +266,12 @@ export class Tank {
     const z = this.model.position.z;
     return {
       min: { x: x - 3.22, y: y + 0.32, z: z - 1.95 },
-      max: { x: x + 3.22, y: y + 3.58, z: z + 1.95 },
+      max: { x: x + 3.22, y: y + TERRAIN.volume.hullHeight, z: z + 1.95 },
     };
   }
 
   getDamageCenter() {
-    return new THREE.Vector3(this.model.position.x, this.baseY + 1.75, this.model.position.z);
+    return new THREE.Vector3(this.model.position.x, this.baseY + TERRAIN.volume.hullCenter, this.model.position.z);
   }
 
   getTurretPosition() {
@@ -373,6 +378,8 @@ export class Tank {
     this.model.rotation.set(0, this.facingSign > 0 ? 0 : Math.PI, 0);
     this.visual.tilt.rotation.set(0, 0, 0);
     this.visual.tilt.position.set(0, 0, 0);
+    this.buried = false;
+    this.inTunnel = false;
     this.baseY = this.terrain.heightAt(this.spawn.x, this.spawn.z) + 0.1;
     this.model.position.y = this.baseY;
     this.setAim(BALLISTICS.initialElevation, 0, true);
@@ -390,14 +397,21 @@ export class Tank {
     const z = this.model.position.z;
     const front = this.terrain.heightAt(frontX, z);
     const back = this.terrain.heightAt(backX, z);
-    const center = this.terrain.heightAt(this.model.position.x, z);
+    const center = this.terrain.heightAt(this.x, z);
+    const volume = TERRAIN.volume;
+    const support = this.terrain.tankSupport?.(this.x, z, this.baseY, this.isMoving ? MOVE.maxRise / 3 : Infinity);
+    const roof = this.baseY + volume.hullHeight;
+    this.buried = center >= roof && this.terrain.isSolid?.(this.x, roof, z) === true && !support?.belowSurface;
+    this.inTunnel = !this.buried && (support?.inTunnel ?? false);
+    if (this.buried) return;
     const left = this.terrain.heightAt(this.model.position.x, z - 1.5);
     const right = this.terrain.heightAt(this.model.position.x, z + 1.5);
-    const groundTarget = (front + back + center * 1.3) / 3.3 + 0.1;
-    const targetTilt = Math.atan2(front - back, 4.7);
-    const targetBank = Math.atan2(right - left, 3.3) * 0.32;
+    const onTunnelFloor = support?.belowSurface;
+    const groundTarget = onTunnelFloor ? support.y : (front + back + center * 1.3) / 3.3 + volume.hullSkin;
+    const targetTilt = onTunnelFloor ? 0 : Math.atan2(front - back, 4.7);
+    const targetBank = onTunnelFloor ? 0 : Math.atan2(right - left, 3.3) * 0.32;
 
-    if (immediate) {
+    if (immediate || onTunnelFloor || this.isMoving && support && this.terrain.volume.columns.size > 0) {
       this.baseY = groundTarget;
       this.visual.tilt.rotation.z = targetTilt;
       this.visual.tilt.rotation.x = targetBank;
