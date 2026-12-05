@@ -57,6 +57,14 @@ export class CombatSystem {
     return Math.round(damage);
   }
 
+  /**
+   * Blast below the surface: the shell tunnelled into the ground, so the
+   * heightfield above it must not shield the target from the explosion.
+   */
+  blastUnitsAreAboveGround(impact) {
+    return impact?.underground !== true;
+  }
+
   estimateVolleyDamage({ impacts, ammo, targetTank }) {
     let total = 0;
     for (const impact of impacts) {
@@ -68,6 +76,7 @@ export class CombatSystem {
       total += this.estimateDamage({
         position: point,
         ammo,
+        ignoreLineOfSight: !this.blastUnitsAreAboveGround(impact),
         targetTank,
         direct,
         ignoreLineOfSight: false,
@@ -82,6 +91,7 @@ export class CombatSystem {
     ownerTank,
     impactType = 'terrain',
     directTankId = null,
+    underground = false,
     source = null,
   }) {
     const blastPoint = new THREE.Vector3(position.x, position.y, position.z);
@@ -128,6 +138,7 @@ export class CombatSystem {
       direct: Boolean(directTankId),
       point: blastPoint.clone(),
       impactType,
+      underground,
     };
 
     for (const tank of this.tanks) {
@@ -140,7 +151,7 @@ export class CombatSystem {
       let damage = this.damageAtDistance(distance, ammo, direct);
       if (damage <= 0) continue;
       const blocked =
-        !direct && !this.hasLineOfSight(blastPoint, _damageCenter);
+        !direct && !underground && !this.hasLineOfSight(blastPoint, _damageCenter);
       if (blocked) damage *= COMBAT.blockedLineOfSightMultiplier;
       damage = Math.round(damage);
       if (damage < COMBAT.minDamage) continue;

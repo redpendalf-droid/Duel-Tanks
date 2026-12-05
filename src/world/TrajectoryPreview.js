@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PREVIEW } from '../core/GameConfig.js';
 import { clamp } from '../core/MathUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -32,7 +33,7 @@ export class TrajectoryPreview {
     this.markerPulse = 1;
 
     this.paths = [];
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < PREVIEW.pathPool; i += 1) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(180 * 3), 3));
       const material = new THREE.LineDashedMaterial({
@@ -77,7 +78,7 @@ export class TrajectoryPreview {
     this.markerGroup = new THREE.Group();
     this.group.add(this.markerGroup);
     this.markers = [];
-    this.createMarkerPool(7);
+    this.createMarkerPool(PREVIEW.markerPool);
 
     this.splitMarker = this.createSplitMarker();
     this.group.add(this.splitMarker);

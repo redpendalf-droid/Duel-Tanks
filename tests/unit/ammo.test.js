@@ -47,7 +47,13 @@ describe('ammo catalog', () => {
       }
       // Behaviour is data: no gameplay code may branch on `id` or `kind`.
       expect(ammo.kind).toBe(ammo.behavior === 'ballistic' ? id : ammo.kind);
-      expect(['ballistic', 'staged']).toContain(ammo.behavior);
+      expect(['ballistic', 'staged', 'ricochet', 'rolling', 'digging', 'homing', 'build']).toContain(
+        ammo.behavior,
+      );
+      // Every behaviour ships the tuning block the phase engine reads.
+      if (ammo.behavior === 'ricochet') expect(ammo.bounce.count).toBeGreaterThan(0);
+      if (ammo.behavior === 'rolling') expect(ammo.roll.distance).toBeGreaterThan(0);
+      if (ammo.behavior === 'digging') expect(ammo.dig.depth).toBeGreaterThan(0);
       expect(['impact', 'apex']).toContain(ammo.fuse);
       expect(ammo.damage).toBeGreaterThan(0);
       expect(ammo.blastRadius).toBeGreaterThan(0);

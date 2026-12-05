@@ -160,6 +160,14 @@ export const MODE_ORDER = Object.freeze(['duel', 'classic']);
  * loadout instead of a fixed arsenal. Finite rounds are spent for good, so a
  * hand that runs dry is replaced by a fresh one.
  */
+// Firing solution overlay: how many trajectories / impact markers the pool
+// can draw at once. Cluster shells already need six; staged weapons need more.
+export const PREVIEW = Object.freeze({
+  pathPool: 12,
+  markerPool: 12,
+  decimateStep: 180,
+});
+
 export const HAND = Object.freeze({
   size: 4,
   /* Seed used while ?test=1 is set, so runs stay reproducible. */

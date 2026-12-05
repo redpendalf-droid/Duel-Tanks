@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { BALLISTICS, WORLD } from '../core/GameConfig.js';
 import {
+  PHASE,
+  advanceProjectile,
   createBombletStates,
   createProjectileState,
-  findCollision,
   shouldSplitCluster,
-  stepProjectile,
 } from '../gameplay/Ballistics.js';
 import { createRadialGlowTexture } from './TextureFactory.js';
 
@@ -17,7 +17,7 @@ const _muzzle = new THREE.Vector3();
 let projectileId = 0;
 
 class Volley {
-  constructor({ ownerTank, ammo, onComplete, onImpact, prediction }) {
+  constructor({ ownerTank, ammo, onComplete, onImpact, prediction, onEvent }) {
     this.id = ++projectileId;
     this.ownerTank = ownerTank;
     this.ammo = ammo;
@@ -25,6 +25,7 @@ class Volley {
     this.impacts = [];
     this.onComplete = onComplete;
     this.onImpact = onImpact;
+    this.onEvent = onEvent;
     this.prediction = prediction;
     this.done = false;
     this.splitting = false;
@@ -83,6 +84,8 @@ class Projectile {
     this.trailDistance = 0;
     this.lastTrailPosition = new THREE.Vector3(state.position.x, state.position.y, state.position.z);
     this.smokeTimer = 0;
+    this.bounces = state.bounceLeft ?? 0;
+    this.dustTimer = 0;
     this.visual = this.createVisual();
     this.visual.position.set(state.position.x, state.position.y, state.position.z);
     system.scene.add(this.visual);
@@ -166,6 +169,42 @@ class Projectile {
       this.visual.quaternion.setFromUnitVectors(UP, _velocity);
     }
     this.visual.position.set(this.state.position.x, this.state.position.y, this.state.position.z);
+    // A digging shell is under the heightfield: only its tunnel stays visible.
+    this.visual.visible = !this.state.underground;
+  }
+
+  /** A ricochet: the shell survived the contact and keeps flying. */
+  onBounce(event) {
+    this.bounces = event.count ?? this.bounces;
+    _position.set(event.collision.point.x, event.collision.point.y, event.collision.point.z);
+    this.system.effects.trail(_position.clone(), this.ammo.trailColor, 0.55, 0.32);
+    this.system.effects.smoke({
+      position: _position.clone(),
+      velocity: new THREE.Vector3(0, 1.1, 0),
+      size: 0.24,
+      life: 0.7,
+      opacity: 0.2,
+      color: 0xd8d0bd,
+    });
+    this.volley?.onEvent?.(event, this);
+  }
+
+  /** The shell switched to a ground phase: rolling or digging. */
+  onTransition(event) {
+    _position.set(event.collision.point.x, event.collision.point.y, event.collision.point.z);
+    const digging = event.phase === PHASE.DIGGING;
+    const puffs = digging ? 5 : 2;
+    for (let i = 0; i < puffs; i += 1) {
+      this.system.effects.smoke({
+        position: new THREE.Vector3(_position.x + (i - puffs / 2) * 0.35, _position.y + 0.2, _position.z),
+        velocity: new THREE.Vector3(0, digging ? 2.2 : 1.1, 0),
+        size: digging ? 0.5 : 0.3,
+        life: digging ? 1.3 : 0.8,
+        opacity: digging ? 0.32 : 0.22,
+        color: digging ? 0x9c8f74 : 0xd8d0bd,
+      });
+    }
+    this.volley?.onEvent?.(event, this);
   }
 
   update(dt) {
@@ -173,14 +212,30 @@ class Projectile {
     this.accumulator += dt;
     const fixed = BALLISTICS.fixedStep;
     let iterations = 0;
-    while (this.accumulator >= fixed && this.active && iterations < 90) {
+    // Rolling spends a distance budget, digging a depth budget; both advance in
+    // the same fixed steps as free flight, so preview and live shell agree.
+    while (this.accumulator >= fixed && this.active && iterations < 240) {
       this.accumulator -= fixed;
       iterations += 1;
-      stepProjectile(this.state, fixed);
 
-      const collision = findCollision(this.state, this.system.collisionContext, this.ownerTank.id);
-      if (collision) {
-        this.impact(collision);
+      const event = advanceProjectile(this.state, fixed, {
+        context: this.system.collisionContext,
+        ammo: this.ammo,
+        ignoreTankId: this.ownerTank.id,
+      });
+
+      if (event) {
+        if (event.type === 'bounce') {
+          this.onBounce(event);
+          this.pushPathPoint(this.state.position);
+          continue;
+        }
+        if (event.type === 'transition') {
+          this.onTransition(event);
+          this.pushPathPoint(this.state.position);
+          continue;
+        }
+        this.impact(event.collision);
         return;
       }
 
@@ -250,6 +305,7 @@ class Projectile {
         ownerTank: this.ownerTank,
         isBomblet: true,
       });
+      bomblet.bounces = 0;
       this.volley.add(bomblet);
       this.system.projectiles.push(bomblet);
     }
@@ -270,6 +326,9 @@ class Projectile {
       ammoId: this.ammo.id,
       isBomblet: this.isBomblet,
       dud: false,
+      bounces: this.bounces,
+      rolled: collision.rolled === true,
+      underground: collision.underground === true,
     };
 
     if (collision.type === 'out') {
@@ -307,6 +366,7 @@ class Projectile {
       ownerTank: this.ownerTank,
       impactType: collision.type,
       directTankId: collision.tankId ?? null,
+      underground: collision.underground === true,
       source: this,
     });
     impact.summary = summary;
@@ -370,12 +430,21 @@ export class ProjectileSystem {
     });
   }
 
-  launch({ shot, ammo, ownerTank, prediction = null, onImpact = null, onComplete = null }) {
+  launch({
+    shot,
+    ammo,
+    ownerTank,
+    prediction = null,
+    onImpact = null,
+    onComplete = null,
+    onEvent = null,
+  }) {
     const volley = new Volley({
       ownerTank,
       ammo,
       onComplete,
       onImpact,
+      onEvent,
       prediction,
     });
     this.volleys.push(volley);
@@ -387,6 +456,7 @@ export class ProjectileSystem {
       direction: shot.direction,
       speed: shot.speed,
       gravity,
+      ammo,
     });
     const projectile = new Projectile({
       system: this,

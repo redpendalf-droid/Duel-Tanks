@@ -602,8 +602,27 @@ export class Game {
       ownerTank: owner,
       prediction: solution.prediction,
       onImpact: (impact) => this.handleImpactFeedback(impact, solution.ammo),
+      onEvent: (event) => this.handleProjectileEvent(event, solution.ammo),
       onComplete: (result) => this.handleVolleyComplete(result),
     });
+  }
+
+  /**
+   * Mid-flight feedback: a ricochet click, a rolling rumble, or the dust
+   * burst of a shell that burrows into the ground.
+   */
+  handleProjectileEvent(event, ammo) {
+    if (!event) return;
+    const pan = clamp((event.collision?.point.x ?? 0) / WORLD.maxX, -0.8, 0.8);
+    if (event.type === 'bounce') {
+      this.audio.playImpact(pan);
+      this.world.cameraRig.addShake(0.05 + (ammo.bounce?.restitution ?? 0.5) * 0.08);
+      return;
+    }
+    if (event.type === 'transition') {
+      this.audio.playImpact(pan * 0.6);
+      this.world.cameraRig.addShake(event.phase === 'digging' ? 0.22 : 0.1);
+    }
   }
 
   handleImpactFeedback(impact, ammo) {
