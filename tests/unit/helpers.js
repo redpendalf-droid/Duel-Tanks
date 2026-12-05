@@ -114,19 +114,27 @@ export function createTank({
   id = 'player',
   x = 0,
   z = 0,
+  // Height of the ground the hull stands on: 0 for the analytic field,
+  // `terrain.heightAt(x, z)` for a battle on the real heightfield.
+  baseY = 0,
   width = 3.6,
   height = 2.4,
   groups = ['hull'],
-  health = 120,
+  // `health` wins when given, otherwise the hull starts at full armour.
+  health = null,
+  maxHealth = 120,
   inventory = { standard: Infinity },
 } = {}) {
+  const armour = maxHealth;
+  const hitPoints = health ?? armour;
   return {
     id,
-    alive: health > 0,
+    alive: hitPoints > 0,
     x,
     z,
-    health,
-    maxHealth: 120,
+    baseY,
+    health: hitPoints,
+    maxHealth: armour,
     inventory,
     parts: { groups },
     aim: { elevation: 52, azimuth: 0 },
@@ -134,13 +142,13 @@ export function createTank({
     // every query follow it, exactly like the real Tank parts do.
     getHitBox() {
       return {
-        min: { x: this.x - width / 2, y: 0, z: this.z - width / 2 },
-        max: { x: this.x + width / 2, y: height, z: this.z + width / 2 },
+        min: { x: this.x - width / 2, y: this.baseY, z: this.z - width / 2 },
+        max: { x: this.x + width / 2, y: this.baseY + height, z: this.z + width / 2 },
       };
     },
     /** Real Vector3: CombatSystem measures distances with `distanceTo`. */
     getDamageCenter() {
-      return new THREE.Vector3(this.x, height * 0.5, this.z);
+      return new THREE.Vector3(this.x, this.baseY + height * 0.5, this.z);
     },
     getHealthRatio() {
       return Math.max(0, Math.min(1, this.health / this.maxHealth));
@@ -167,7 +175,7 @@ export function createTank({
     getMuzzleState() {
       // directionFromAngles owns the degree->radian conversion.
       return {
-        origin: { x: this.x, y: height + 0.6, z: this.z },
+        origin: { x: this.x, y: this.baseY + height + 0.6, z: this.z },
         direction: directionFromAngles(this.aim.elevation, this.aim.azimuth, 1),
       };
     },
