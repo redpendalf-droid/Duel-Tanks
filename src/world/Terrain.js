@@ -46,6 +46,9 @@ export class Terrain {
     this.colorAttribute = null;
     this.normalAttribute = null;
     this.craterCount = 0;
+    // Bumped on every deformation. Consumers that cache height/analytic
+    // queries (AI shot scoring, preview rebuilds) key their cache on it.
+    this.revision = 0;
 
     this.group = new THREE.Group();
     this.group.name = 'Terrain';
@@ -110,7 +113,10 @@ export class Terrain {
     return this.heights[this.getVertexIndex(safeX, safeZ)];
   }
 
-  /** Bilinear height lookup used by every physics query in the game. */
+  /**
+   * Bilinear height lookup used by every physics query in the game.
+   * Results stay valid until `revision` changes.
+   */
   heightAt(x, z) {
     const normalizedX = (x - WORLD.minX) / this.cellX;
     const normalizedZ = (z - WORLD.minZ) / this.cellZ;
@@ -504,6 +510,7 @@ export class Terrain {
     }
 
     this.craterCount += 1;
+    this.revision += 1;
     this.updateGeometry();
     return { x: point.x, y: this.heightAt(point.x, point.z), z: point.z };
   }
@@ -512,6 +519,7 @@ export class Terrain {
     this.heights.set(this.baseHeights);
     this.scorch.fill(0);
     this.craterCount = 0;
+    this.revision += 1;
     this.updateGeometry();
   }
 

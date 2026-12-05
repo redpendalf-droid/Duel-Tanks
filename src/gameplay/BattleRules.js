@@ -1,0 +1,88 @@
+import { COMBAT, DEFAULT_MODE, MODES } from '../core/GameConfig.js';
+
+/**
+ * The single place where a match decides its outcome. Both victory models
+ * (`duel`: armour, `classic`: ten volleys scored by points) run through
+ * `resolveOutcome`, so the game loop, the HUD and the tests cannot drift apart.
+ *
+ * Every function here is pure: no DOM, no Three.js, no randomness.
+ */
+
+export const OUTCOME = Object.freeze({
+  victory: 'victory',
+  defeat: 'defeat',
+  draw: 'draw',
+});
+
+export const OUTCOME_REASON = Object.freeze({
+  ongoing: 'ongoing',
+  destroyed: 'destroyed',
+  points: 'points',
+});
+
+export function getMode(modeId) {
+  return MODES[modeId] ?? MODES[DEFAULT_MODE];
+}
+
+/** Points earned by a single damage hit. Self-damage never scores. */
+export function scoreHit(hit, ammo, { directBonus = COMBAT.directHitMultiplier } = {}) {
+  if (!hit || hit.self) return 0;
+  const amount = Number(hit.amount) || 0;
+  if (amount <= 0) return 0;
+  const proximity = hit.direct ? directBonus : 1;
+  return Math.round(amount * proximity * (Number(ammo?.scoreWeight) || 1));
+}
+
+export function bothAlive(alive) {
+  return Boolean(alive?.player && alive?.enemy);
+}
+
+/** How many volleys are left in the given mode (Infinity in a duel). */
+export function volleysRemaining(modeId, volleysPlayed) {
+  const limit = getMode(modeId).volleys;
+  if (!Number.isFinite(limit)) return Infinity;
+  return Math.max(0, limit - Math.max(0, volleysPlayed));
+}
+
+/**
+ * @param {object} [params]
+ * @param {string} [params.mode]            'duel' | 'classic'
+ * @param {{player:boolean, enemy:boolean}} [params.alive]
+ * @param {{player:number, enemy:number}} [params.scores]  points in classic
+ * @param {number} [params.volleysPlayed]   completed volleys (player + AI)
+ * @returns {{finished:boolean, outcome:string|null, reason:string, scores:object}}
+ */
+export function resolveOutcome({ mode = DEFAULT_MODE, alive = {}, scores = {}, volleysPlayed = 0 } = {}) {
+  const playerAlive = Boolean(alive.player);
+  const enemyAlive = Boolean(alive.enemy);
+  const normalizedScores = {
+    player: Number(scores.player) || 0,
+    enemy: Number(scores.enemy) || 0,
+  };
+  const ongoing = { finished: false, outcome: null, reason: OUTCOME_REASON.ongoing, scores: normalizedScores };
+
+  // Destruction decides immediately in every mode.
+  if (!playerAlive && !enemyAlive) {
+    return { finished: true, outcome: OUTCOME.draw, reason: OUTCOME_REASON.destroyed, scores: normalizedScores };
+  }
+  if (!enemyAlive) {
+    return { finished: true, outcome: OUTCOME.victory, reason: OUTCOME_REASON.destroyed, scores: normalizedScores };
+  }
+  if (!playerAlive) {
+    return { finished: true, outcome: OUTCOME.defeat, reason: OUTCOME_REASON.destroyed, scores: normalizedScores };
+  }
+
+  // Classic mode ends on the volley limit and is decided by points.
+  const limit = getMode(mode).volleys;
+  if (Number.isFinite(limit) && volleysPlayed >= limit) {
+    if (normalizedScores.player > normalizedScores.enemy) {
+      return { finished: true, outcome: OUTCOME.victory, reason: OUTCOME_REASON.points, scores: normalizedScores };
+    }
+    if (normalizedScores.enemy > normalizedScores.player) {
+      return { finished: true, outcome: OUTCOME.defeat, reason: OUTCOME_REASON.points, scores: normalizedScores };
+    }
+    return { finished: true, outcome: OUTCOME.draw, reason: OUTCOME_REASON.points, scores: normalizedScores };
+  }
+
+  return ongoing;
+}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BALLISTICS } from '../core/GameConfig.js';
+import { BALLISTICS, WORLD } from '../core/GameConfig.js';
 import { clamp, gaussianRandom } from '../core/MathUtils.js';
 import { AMMO, AMMO_ORDER, powerToSpeed } from './AmmoCatalog.js';
 import { simulateShot } from './Ballistics.js';
@@ -49,7 +49,7 @@ export class AIController {
         position: muzzle.origin,
         direction: muzzle.direction,
         speed,
-        gravity: 26,
+        gravity: WORLD.gravity,
         ammo,
       };
       // A short sampled trajectory is enough to measure crest clearance. It

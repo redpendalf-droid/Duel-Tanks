@@ -1,14 +1,26 @@
 /**
- * Ammunition definitions. All ballistics and damage values live here so the
- * trajectory preview, AI and combat resolution use a single source of truth.
+ * Ammunition definitions. All ballistics, damage and behaviour data live here
+ * so the trajectory preview, the AI and combat resolution use a single source
+ * of truth.
+ *
+ * Behaviour is declared with data, never with `id` or `kind` checks scattered
+ * through gameplay code:
+ *   behavior    – which phase engine drives the shell (see Ballistics.js);
+ *                 `kind` is kept as a legacy alias for `behavior`.
+ *   fuse        – `impact` detonates on contact, `apex` detonates in the air at
+ *                 the top of the arc and is a dud if it lands before that.
+ *   trail       – presentation tuning read by ProjectileSystem and Game.
+ *   scoreWeight – points multiplier in the classic "10 volleys" mode.
+ *   ammoLimit   – rounds per hand; Infinity means the shell never runs out.
  */
 export const AMMO = Object.freeze({
   standard: Object.freeze({
     id: 'standard',
     kind: 'standard',
+    behavior: 'ballistic',
+    fuse: 'impact',
     name: 'ОБЫЧНЫЙ',
     code: 'AP-42',
-    subtitle: 'Бронебойно-осколочный',
     description: 'Сбалансированный снаряд. Прямое попадание наносит высокий урон.',
     damage: 36,
     blastRadius: 5.0,
@@ -21,15 +33,18 @@ export const AMMO = Object.freeze({
     shellColor: 0xffb347,
     uiColor: '#ffd27a',
     ammoLimit: Infinity,
-    accent: '#ffd27a',
-    stats: { damage: 36, radius: 48, speed: 84 },
+    scoreWeight: 1,
+    audioProfile: 'standard',
+    trail: Object.freeze({ sampleThreshold: 1.1, smokeEvery: 0, flashScale: 1, shakeScale: 0.16 }),
+    stats: Object.freeze({ damage: 36 }),
   }),
   heavy: Object.freeze({
     id: 'heavy',
     kind: 'heavy',
+    behavior: 'ballistic',
+    fuse: 'impact',
     name: 'ТЯЖЁЛЫЙ',
     code: 'HE-88',
-    subtitle: 'Фугасный, большой радиус',
     description: 'Тяжёлый фугас. Огромная воронка и серьёзный урон по площади.',
     damage: 55,
     blastRadius: 7.4,
@@ -42,15 +57,18 @@ export const AMMO = Object.freeze({
     shellColor: 0xff7845,
     uiColor: '#ff935c',
     ammoLimit: 3,
-    accent: '#ff935c',
-    stats: { damage: 55, radius: 82, speed: 64 },
+    scoreWeight: 1.05,
+    audioProfile: 'heavy',
+    trail: Object.freeze({ sampleThreshold: 1.5, smokeEvery: 3, flashScale: 1.35, shakeScale: 0.26 }),
+    stats: Object.freeze({ damage: 55 }),
   }),
   cluster: Object.freeze({
     id: 'cluster',
     kind: 'cluster',
+    behavior: 'staged',
+    fuse: 'apex',
     name: 'КАССЕТНЫЙ',
     code: 'CL-9',
-    subtitle: 'Раскрывается в апогее',
     description: 'Разбрасывает пять суббоеприпасов в верхней точке траектории.',
     damage: 8,
     blastRadius: 3.8,
@@ -64,8 +82,10 @@ export const AMMO = Object.freeze({
     uiColor: '#9df7e4',
     ammoLimit: 2,
     bombletCount: 5,
-    accent: '#9df7e4',
-    stats: { damage: 40, radius: 100, speed: 78 },
+    scoreWeight: 1.1,
+    audioProfile: 'cluster',
+    trail: Object.freeze({ sampleThreshold: 1.1, smokeEvery: 0, flashScale: 0.9, shakeScale: 0.16 }),
+    stats: Object.freeze({ damage: 40 }),
   }),
 });
 
@@ -73,12 +93,11 @@ export const AMMO_ORDER = Object.freeze(['standard', 'heavy', 'cluster']);
 
 export const AMMO_LIST = AMMO_ORDER.map((id) => AMMO[id]);
 
-export function createAmmoInventory() {
-  return {
-    standard: Infinity,
-    heavy: AMMO.heavy.ammoLimit,
-    cluster: AMMO.cluster.ammoLimit,
-  };
+/** Fresh inventory for the given shell ids, keyed by id as `Tank` expects. */
+export function createAmmoInventory(ids = AMMO_ORDER) {
+  const inventory = {};
+  for (const id of ids) inventory[id] = getAmmo(id).ammoLimit;
+  return inventory;
 }
 
 export function powerToSpeed(power, ammo, config) {

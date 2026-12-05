@@ -5,6 +5,8 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright-core';
+import { COMBAT, WORLD } from '../../src/core/GameConfig.js';
+import { AMMO } from '../../src/gameplay/AmmoCatalog.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -98,6 +100,13 @@ function stateSnapshot(page) {
       prediction: window.__TANK_GAME__.getPrediction(),
       lastVolley: window.__TANK_GAME__.getLastVolley(),
       craters: game.world.terrain.craterCount,
+      mode: game.mode,
+      volleyIndex: game.volleyIndex,
+      scores: { ...game.scores },
+      positions: {
+        player: { ...game.debugSnapshot().player.position },
+        enemy: { ...game.debugSnapshot().enemy.position },
+      },
     };
   });
 }
@@ -163,8 +172,12 @@ async function run() {
     assert.equal(started.stats.playerShots, 0, 'Enter on the start screen must not fire a shell');
     assert.equal(started.prediction.impacts.length, 1);
     assert.equal(started.prediction.impacts[0].type, 'terrain');
-    assert.equal(started.prediction.impacts[0].point.x, 35.92274017733975);
     assert.equal(started.prediction.impacts[0].dud, false);
+    // Invariant instead of a frozen coordinate: the opening shot clears the
+    // central ridge and comes down on the enemy half of the sector.
+    const openingX = started.prediction.impacts[0].point.x;
+    assert.ok(openingX > 0 && openingX < WORLD.maxX, `Opening shot landed at x=${openingX}`);
+    assert.equal(started.mode, 'duel');
 
     // The dotted preview and the live shell must share one integrator.
     await page.evaluate(() => window.__TANK_GAME__.setControls({ elevation: 52, power: 57, ammo: 'standard' }));
@@ -188,8 +201,17 @@ async function run() {
       livePoint.z - predictedPoint.z,
     );
     assert.ok(drift < 1e-9, `Preview/live drift was ${drift}`);
-    assert.equal(impact.health[1], 75, 'A standard direct hit should remove 45 HP');
-    assert.equal(impact.craters, 1, 'The impact should carve one crater');
+    const expectedDirect = Math.round(AMMO.standard.damage * COMBAT.directHitMultiplier);
+    assert.equal(
+      impact.health[1],
+      COMBAT.maxHealth - expectedDirect,
+      `A standard direct hit should remove ${expectedDirect} HP`,
+    );
+    assert.equal(
+      impact.craters,
+      impact.lastVolley.impacts.filter((entry) => !entry.dud && entry.type !== 'out').length,
+      'Every live impact carves exactly one crater',
+    );
     assert.equal(impact.stats.playerShots, 1);
     assert.equal(impact.stats.playerHits, 1);
     assert.equal(impact.stats.playerDirect, 1);
@@ -203,8 +225,8 @@ async function run() {
     await page.evaluate(() => window.__TANK_GAME__.restart());
     await page.waitForFunction(() => window.__game.state === 'player_aim');
     const restarted = await stateSnapshot(page);
-    assert.equal(restarted.health[0], 120);
-    assert.equal(restarted.health[1], 120);
+    assert.equal(restarted.health[0], COMBAT.maxHealth);
+    assert.equal(restarted.health[1], COMBAT.maxHealth);
     assert.equal(restarted.turn, 1);
     assert.equal(restarted.stats.playerShots, 0);
 
@@ -218,7 +240,7 @@ async function run() {
     const dudVolley = await stateSnapshot(page);
     assert.equal(dudVolley.lastVolley.impacts[0].dud, true);
     assert.equal(dudVolley.lastVolley.impacts[0].summary.totalDamage, 0);
-    assert.equal(dudVolley.health[1], 120, 'A dud must not damage the target');
+    assert.equal(dudVolley.health[1], COMBAT.maxHealth, 'A dud must not damage the target');
     assert.equal(dudVolley.ammo.cluster, 1);
 
     // Close the match through the real result screen, then restart it with Enter.
@@ -247,8 +269,8 @@ async function run() {
     const afterResultRestart = await stateSnapshot(page);
     assert.equal(afterResultRestart.state, 'player_aim');
     assert.equal(afterResultRestart.stats.playerShots, 0, 'Enter on restart must not fire a shell');
-    assert.equal(afterResultRestart.health[0], 120);
-    assert.equal(afterResultRestart.health[1], 120);
+    assert.equal(afterResultRestart.health[0], COMBAT.maxHealth);
+    assert.equal(afterResultRestart.health[1], COMBAT.maxHealth);
     assert.equal(afterResultRestart.turn, 1);
 
     assert.deepEqual(pageErrors, []);

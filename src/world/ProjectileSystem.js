@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BALLISTICS } from '../core/GameConfig.js';
+import { BALLISTICS, WORLD } from '../core/GameConfig.js';
 import {
   createBombletStates,
   createProjectileState,
@@ -199,7 +199,7 @@ class Projectile {
       const distance = _position.distanceTo(this.lastTrailPosition);
       this.trailDistance += distance;
       this.lastTrailPosition.copy(_position);
-      if (this.trailDistance > (this.ammo.kind === 'heavy' ? 1.5 : 1.1)) {
+      if (this.trailDistance > (this.ammo.trail?.sampleThreshold ?? 1.1)) {
         this.trailDistance = 0;
         this.system.effects.trail(
           _position.clone(),
@@ -207,9 +207,10 @@ class Projectile {
           this.isBomblet ? 0.58 : this.ammo.projectileScale ?? 1,
           this.isBomblet ? 0.32 : 0.48,
         );
-        if (this.ammo.kind === 'heavy' && !this.isBomblet) {
+        const smokeEvery = this.ammo.trail?.smokeEvery ?? 0;
+        if (smokeEvery > 0 && !this.isBomblet) {
           this.smokeTimer += 1;
-          if (this.smokeTimer % 3 === 0) {
+          if (this.smokeTimer % smokeEvery === 0) {
             this.system.effects.smoke({
               position: _position.clone(),
               velocity: new THREE.Vector3(0, 0.2, 0),
@@ -276,8 +277,8 @@ class Projectile {
       return;
     }
 
-    if (this.ammo.kind === 'cluster' && !this.isBomblet) {
-      // A cluster shell that hits terrain before apex is a dud.
+    if (this.ammo.fuse === 'apex' && !this.isBomblet) {
+      // An apex-fused shell that lands before apex is a dud.
       impact.dud = true;
       _position.set(collision.point.x, collision.point.y, collision.point.z);
       this.system.effects.smoke({
@@ -380,7 +381,7 @@ export class ProjectileSystem {
     this.volleys.push(volley);
     this.combat.activeVolleys.add(volley);
 
-    const gravity = (shot.gravity ?? 26) * (ammo.gravityScale ?? 1);
+    const gravity = (shot.gravity ?? WORLD.gravity) * (ammo.gravityScale ?? 1);
     const state = createProjectileState({
       position: shot.position,
       direction: shot.direction,

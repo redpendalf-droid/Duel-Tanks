@@ -14,3 +14,4 @@ test-results/
 # Working screenshots; final-* are the documented deliverable set.
 screenshots/*
 !screenshots/final-*.png
+tmp/

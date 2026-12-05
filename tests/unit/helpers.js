@@ -2,23 +2,72 @@ import { WORLD } from '../../src/core/GameConfig.js';
 
 /**
  * Deterministic stand-in for the heightfield: a flat valley with a symmetric
- * central ridge, so ballistics can be checked analytically.
+ * central ridge, so ballistics can be checked analytically. It mirrors the
+ * surface the real Terrain exposes: analytic queries, deformation and the
+ * `revision` counter that caches key on.
  */
 export function createHeightfield({ ground = 4, ridge = 10, ridgeAt = 0, ridgeWidth = 14 } = {}) {
-  return {
+  const field = {
+    revision: 0,
+    craterCount: 0,
+    moundCount: 0,
     heightAt(x) {
       const t = Math.abs(x - ridgeAt) / ridgeWidth;
       return ground + ridge * Math.exp(-t * t * 1.4);
     },
+    slopeAt(x, z = 0, sampleDistance = 1.1) {
+      return {
+        x: (field.heightAt(x + sampleDistance, z) - field.heightAt(x - sampleDistance, z)) / (sampleDistance * 2),
+        z: 0,
+      };
+    },
+    normalAt(x, z = 0, target = { x: 0, y: 1, z: 0 }) {
+      const slope = field.slopeAt(x, z, 0.8);
+      const length = Math.hypot(-slope.x, 1, -slope.z) || 1;
+      target.x = -slope.x / length;
+      target.y = 1 / length;
+      target.z = -slope.z / length;
+      return target;
+    },
+    carveCrater(point, radius = 1, depth = 0.5) {
+      field.craterCount += 1;
+      field.revision += 1;
+      return { x: point.x, y: field.heightAt(point.x, point.z ?? 0), z: point.z ?? 0, radius, depth };
+    },
+    addMound(point, radius = 1, height = 0.5) {
+      field.moundCount += 1;
+      field.revision += 1;
+      return { x: point.x, y: field.heightAt(point.x, point.z ?? 0), z: point.z ?? 0, radius, height };
+    },
+    reset() {
+      field.craterCount = 0;
+      field.moundCount = 0;
+      field.revision += 1;
+    },
   };
+  return field;
 }
 
-export function createTank({ id = 'player', x = 0, z = 0, width = 3.6, height = 2.4, groups = ['hull'] } = {}) {
+export function createTank({
+  id = 'player',
+  x = 0,
+  z = 0,
+  width = 3.6,
+  height = 2.4,
+  groups = ['hull'],
+  health = 120,
+  inventory = { standard: Infinity },
+} = {}) {
   return {
     id,
-    alive: true,
+    alive: health > 0,
     x,
     z,
+    health,
+    maxHealth: 120,
+    inventory,
+    parts: { groups },
+    aim: { elevation: 52, azimuth: 0 },
     getHitBox() {
       return {
         min: { x: x - width / 2, y: 0, z: z - width / 2 },
@@ -28,7 +77,32 @@ export function createTank({ id = 'player', x = 0, z = 0, width = 3.6, height = 
     getDamageCenter() {
       return { x, y: height * 0.5, z };
     },
-    parts: { groups },
+    getHealthRatio() {
+      return Math.max(0, Math.min(1, this.health / this.maxHealth));
+    },
+    damage(amount) {
+      if (!this.alive) return 0;
+      const applied = Math.min(this.health, Math.max(0, Math.round(amount)));
+      this.health -= applied;
+      if (this.health <= 0) {
+        this.health = 0;
+        this.alive = false;
+      }
+      return applied;
+    },
+    canUseAmmo(ammoId) {
+      return (this.inventory[ammoId] ?? 0) > 0;
+    },
+    consumeAmmo(ammoId) {
+      if (this.inventory[ammoId] !== Infinity) {
+        this.inventory[ammoId] = Math.max(0, (this.inventory[ammoId] ?? 0) - 1);
+      }
+    },
+    setAim(elevation, azimuth = 0) {
+      this.aim.elevation = elevation;
+      this.aim.azimuth = azimuth;
+    },
+    snapAim() {},
   };
 }
 

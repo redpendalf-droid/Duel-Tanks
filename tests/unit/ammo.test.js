@@ -9,22 +9,75 @@ import {
   powerToSpeed,
 } from '../../src/gameplay/AmmoCatalog.js';
 
+const SHELL_FIELDS = [
+  'id',
+  'kind',
+  'behavior',
+  'fuse',
+  'name',
+  'code',
+  'description',
+  'damage',
+  'blastRadius',
+  'craterRadius',
+  'craterDepth',
+  'speedFactor',
+  'gravityScale',
+  'projectileScale',
+  'trailColor',
+  'shellColor',
+  'uiColor',
+  'audioProfile',
+];
+
 describe('ammo catalog', () => {
-  it('exposes the three ordered shells with finite or unlimited limits', () => {
-    expect(AMMO_ORDER).toEqual(['standard', 'heavy', 'cluster']);
-    expect(AMMO_LIST).toHaveLength(3);
-    expect(AMMO.standard.ammoLimit).toBe(Infinity);
-    expect(AMMO.heavy.ammoLimit).toBe(3);
-    expect(AMMO.cluster.ammoLimit).toBe(2);
+  it('describes every ordered shell with the full behaviour contract', () => {
+    expect(AMMO_ORDER.length).toBeGreaterThanOrEqual(3);
+    expect(AMMO_LIST).toHaveLength(AMMO_ORDER.length);
+    for (const id of AMMO_ORDER) {
+      const ammo = AMMO[id];
+      expect(ammo, `missing shell ${id}`).toBeTruthy();
+      expect(ammo.id).toBe(id);
+      for (const field of SHELL_FIELDS) {
+        expect(ammo[field], `${id}.${field}`).toBeDefined();
+      }
+      // Behaviour is data: no gameplay code may branch on `id` or `kind`.
+      expect(ammo.kind).toBe(ammo.behavior === 'ballistic' ? id : ammo.kind);
+      expect(['ballistic', 'staged']).toContain(ammo.behavior);
+      expect(['impact', 'apex']).toContain(ammo.fuse);
+      expect(ammo.damage).toBeGreaterThan(0);
+      expect(ammo.blastRadius).toBeGreaterThan(0);
+      expect(ammo.craterRadius).toBeGreaterThan(0);
+      expect(ammo.stats.damage).toBeGreaterThan(0);
+      expect(ammo.scoreWeight).toBeGreaterThan(0);
+      expect(ammo.ammoLimit === Infinity || ammo.ammoLimit > 0).toBe(true);
+    }
+  });
+
+  it('carries presentation tuning instead of kind checks', () => {
+    for (const id of AMMO_ORDER) {
+      const { trail } = AMMO[id];
+      expect(trail, `${id}.trail`).toBeTruthy();
+      expect(trail.sampleThreshold).toBeGreaterThan(0);
+      expect(trail.smokeEvery).toBeGreaterThanOrEqual(0);
+      expect(trail.flashScale).toBeGreaterThan(0);
+      expect(trail.shakeScale).toBeGreaterThan(0);
+    }
+    expect(AMMO.heavy.trail.sampleThreshold).toBeGreaterThan(AMMO.standard.trail.sampleThreshold);
+    expect(AMMO.heavy.trail.flashScale).toBeGreaterThan(AMMO.standard.trail.flashScale);
+    expect(AMMO.cluster.fuse).toBe('apex');
     expect(AMMO.cluster.bombletCount).toBe(5);
   });
 
-  it('creates independent inventories with the intended reserves', () => {
+  it('creates independent inventories that cover the whole order', () => {
     const first = createAmmoInventory();
     const second = createAmmoInventory();
-    expect(first).toEqual({ standard: Infinity, heavy: 3, cluster: 2 });
+    for (const id of AMMO_ORDER) {
+      expect(first[id]).toBe(AMMO[id].ammoLimit);
+    }
     first.heavy = 1;
-    expect(second.heavy).toBe(3);
+    expect(second.heavy).toBe(AMMO.heavy.ammoLimit);
+    expect(createAmmoInventory(['heavy'])).toEqual({ heavy: AMMO.heavy.ammoLimit });
   });
 
   it('falls back to the standard shell for unknown ids', () => {

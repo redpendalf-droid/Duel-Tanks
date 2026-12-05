@@ -211,7 +211,7 @@ export function findCollision(state, context, ignoreTankId = null) {
 
 export function shouldSplitCluster(state, ammo, hasSplit = false) {
   return (
-    ammo?.kind === 'cluster' &&
+    ammo?.fuse === 'apex' &&
     !hasSplit &&
     state.time > 0.2 &&
     state.velocity.y <= 0
@@ -309,7 +309,7 @@ export function simulateShot({
     outOfBounds: false,
   };
 
-  if (shot.ammo?.kind !== 'cluster') {
+  if (shot.ammo?.fuse !== 'apex') {
     const simulation = simulateSingleTrajectory(state, context, {
       ignoreTankId,
       maxTime,
@@ -334,7 +334,7 @@ export function simulateShot({
     return result;
   }
 
-  // Cluster shell: fly until apex or first collision.
+  // Staged shell (apex fuse): fly until apex or first collision.
   const trajectory = collect ? [{ ...state.position }] : [];
   let collision = null;
   let steps = 0;

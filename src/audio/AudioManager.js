@@ -1,4 +1,37 @@
 /**
+ * Cannon report profiles, selected by the shell's own `audioProfile` field so
+ * that the mixer never has to know ammunition ids.
+ */
+const SHOT_PROFILES = Object.freeze({
+  standard: Object.freeze({
+    frequency: 112,
+    duration: 0.52,
+    gain: 0.3,
+    noiseDuration: 0.55,
+    noiseGain: 0.26,
+    filterFrequency: 1600,
+  }),
+  heavy: Object.freeze({
+    frequency: 74,
+    duration: 0.72,
+    gain: 0.42,
+    noiseDuration: 0.85,
+    noiseGain: 0.38,
+    filterFrequency: 1100,
+  }),
+  cluster: Object.freeze({
+    frequency: 148,
+    duration: 0.52,
+    gain: 0.3,
+    noiseDuration: 0.55,
+    noiseGain: 0.26,
+    filterFrequency: 1600,
+  }),
+});
+
+const DEFAULT_SHOT_PROFILE = SHOT_PROFILES.standard;
+
+/**
  * Fully procedural WebAudio soundscape. No external audio assets are needed:
  * cannons, explosions, servo clicks, alarms and wind are synthesised on demand.
  */
@@ -137,20 +170,19 @@ export class AudioManager {
 
   playShot(ammo, pan = 0) {
     if (!this.ensure()) return;
-    const heavy = ammo?.kind === 'heavy';
-    const cluster = ammo?.kind === 'cluster';
+    const profile = SHOT_PROFILES[ammo?.audioProfile] ?? DEFAULT_SHOT_PROFILE;
     this.tone({
-      frequency: heavy ? 74 : cluster ? 148 : 112,
+      frequency: profile.frequency,
       endFrequency: 28,
-      duration: heavy ? 0.72 : 0.52,
+      duration: profile.duration,
       type: 'triangle',
-      gain: heavy ? 0.42 : 0.3,
+      gain: profile.gain,
       pan,
     });
     this.noiseBurst({
-      duration: heavy ? 0.85 : 0.55,
-      gain: heavy ? 0.38 : 0.26,
-      filterFrequency: heavy ? 1100 : 1600,
+      duration: profile.noiseDuration,
+      gain: profile.noiseGain,
+      filterFrequency: profile.filterFrequency,
       pan,
     });
     this.tone({

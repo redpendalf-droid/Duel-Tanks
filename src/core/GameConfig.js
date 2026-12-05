@@ -97,3 +97,26 @@ export const PALETTE = Object.freeze({
   mountainBack: 0x6b8290,
   mountainMid: 0x526d75,
 });
+
+/**
+ * Victory models. `duel` is the armour duel the prototype shipped with;
+ * `classic` is the Pocket Tanks "10 volleys, win on points" rule set.
+ */
+export const MODES = Object.freeze({
+  duel: Object.freeze({
+    id: 'duel',
+    title: 'ДУЭЛЬ БРОНИ',
+    short: 'ДУЭЛЬ',
+    volleys: Infinity,
+    scoreDirectBonus: 1.25,
+  }),
+  classic: Object.freeze({
+    id: 'classic',
+    title: '10 ЗАЛПОВ',
+    short: 'ОЧКИ',
+    volleys: 10,
+    scoreDirectBonus: 1.25,
+  }),
+});
+
+export const DEFAULT_MODE = 'duel';

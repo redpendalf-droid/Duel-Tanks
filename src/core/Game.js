@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { BALLISTICS, COMBAT, IDENTITIES, TURN, WORLD } from './GameConfig.js';
+import { BALLISTICS, COMBAT, DEFAULT_MODE, IDENTITIES, TURN, WORLD } from './GameConfig.js';
 import { clamp } from './MathUtils.js';
 import { EventBus } from './EventBus.js';
 import { AMMO, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
 import { simulateShot } from '../gameplay/Ballistics.js';
+import { bothAlive, resolveOutcome } from '../gameplay/BattleRules.js';
 import { CombatSystem } from '../gameplay/CombatSystem.js';
 import { AIController } from '../gameplay/AIController.js';
 import { PlayerController } from '../gameplay/PlayerController.js';
@@ -78,8 +79,12 @@ export class Game {
       azimuth: BALLISTICS.initialAzimuth,
     };
     this.selectedAmmo = 'standard';
+    this.mode = DEFAULT_MODE;
     this.state = 'menu';
     this.turn = 1;
+    this.volleyIndex = 0;
+    this.scores = { player: 0, enemy: 0 };
+    this.outcomeReason = null;
     this.activeSide = 'player';
     this.timers = [];
     this.currentVolley = null;
@@ -166,6 +171,21 @@ export class Game {
     );
   }
 
+  /** Both crews are still in the fight and the match is not finished. */
+  isBattleActive() {
+    return this.state !== 'game_over' && bothAlive({ player: this.player.alive, enemy: this.enemy.alive });
+  }
+
+  /** Single source of truth for the outcome of the match (see BattleRules). */
+  evaluateOutcome() {
+    return resolveOutcome({
+      mode: this.mode,
+      alive: { player: this.player.alive, enemy: this.enemy.alive },
+      scores: this.scores,
+      volleysPlayed: this.volleyIndex,
+    });
+  }
+
   startBattle() {
     // Enter on the start screen and a fast double click must not reset a battle
     // that has already been launched.
@@ -188,8 +208,11 @@ export class Game {
     this.player.setActive(true);
     this.enemy.setActive(false);
     this.turn = 1;
+    this.volleyIndex = 0;
+    this.scores = { player: 0, enemy: 0 };
     this.activeSide = 'player';
     this.outcome = null;
+    this.outcomeReason = null;
     this.stats = this.createStats();
     this.playerAim = {
       elevation: BALLISTICS.initialElevation,
@@ -219,7 +242,7 @@ export class Game {
   }
 
   startPlayerTurn(initial = false) {
-    if (this.state === 'game_over') return;
+    if (!this.isBattleActive()) return;
     this.clearTimers();
     this.activeSide = 'player';
     this.state = 'player_aim';
@@ -247,7 +270,7 @@ export class Game {
   }
 
   startEnemyTurn() {
-    if (this.state === 'game_over' || !this.player.alive || !this.enemy.alive) return;
+    if (!this.isBattleActive()) return;
     this.clearTimers();
     this.activeSide = 'enemy';
     this.state = 'enemy_thinking';
@@ -365,7 +388,7 @@ export class Game {
     this.world.effects.muzzleFlash({
       position: muzzlePoint,
       direction,
-      scale: solution.ammo.kind === 'heavy' ? 1.35 : solution.ammo.kind === 'cluster' ? 0.9 : 1,
+      scale: solution.ammo.trail?.flashScale ?? 1,
       color: solution.ammo.trailColor,
     });
     for (let i = 0; i < 5; i += 1) {
@@ -387,7 +410,7 @@ export class Game {
     }
     owner.recoil = 1;
     owner.setActive(false);
-    this.world.cameraRig.addShake(solution.ammo.kind === 'heavy' ? 0.26 : 0.16);
+    this.world.cameraRig.addShake(solution.ammo.trail?.shakeScale ?? 0.16);
     this.audio.playShot(solution.ammo, isPlayer ? -0.28 : 0.28);
     this.state = isPlayer ? 'player_firing' : 'enemy_firing';
     this.hud.setPhase(this.state, { side: isPlayer ? 'player' : 'enemy' });
@@ -487,8 +510,8 @@ export class Game {
       this.ai.notifyResult({ totalDamage: targetDamage });
     }
 
-    const battleOver = !this.player.alive || !this.enemy.alive;
-    if (battleOver) {
+    const decision = this.evaluateOutcome();
+    if (decision.finished) {
       this.schedule(TURN.gameOverDelay / 1000, () => this.finishBattle());
     } else {
       this.schedule(TURN.volleySettleDelay / 1000, () => this.switchTurn());
@@ -528,7 +551,7 @@ export class Game {
 
   switchTurn() {
     if (this.state === 'game_over') return;
-    if (!this.player.alive || !this.enemy.alive) {
+    if (this.evaluateOutcome().finished) {
       this.finishBattle();
       return;
     }
@@ -550,10 +573,10 @@ export class Game {
     this.world.preview.hide();
     this.hud.hideBanner();
     this.hud.setPhase('game_over', { side: this.player.alive ? 'player' : 'enemy' });
-    const playerDead = !this.player.alive;
-    const enemyDead = !this.enemy.alive;
-    this.outcome = playerDead && enemyDead ? 'draw' : enemyDead ? 'victory' : 'defeat';
-    const focusTank = enemyDead ? this.enemy : this.player;
+    const decision = this.evaluateOutcome();
+    this.outcome = decision.outcome ?? 'defeat';
+    this.outcomeReason = decision.reason;
+    const focusTank = !this.enemy.alive ? this.enemy : this.player;
     this.world.cameraRig.setDefeatFocus(focusTank.getDamageCenter());
     if (this.outcome === 'victory') this.audio.playVictory();
     else if (this.outcome === 'defeat') this.audio.playDefeat();
@@ -838,6 +861,24 @@ export class Game {
     if (render) this.render();
   }
 
+  /** Flat, JSON-safe view of one tank for the debug API and e2e tests. */
+  serializeTank(tank) {
+    return {
+      id: tank.id,
+      health: tank.health,
+      alive: tank.alive,
+      ammo: { ...tank.inventory },
+      position: {
+        x: tank.model.position.x,
+        y: tank.model.position.y,
+        z: tank.model.position.z,
+      },
+      aim: { ...tank.aim },
+      isMoving: Boolean(tank.isMoving),
+      moveSteps: tank.moveSteps ?? 0,
+    };
+  }
+
   debugSnapshot() {
     const serializeImpact = (impact) => ({
       type: impact.type,
@@ -862,22 +903,15 @@ export class Game {
     });
     return {
       state: this.state,
+      mode: this.mode,
       turn: this.turn,
+      volleyIndex: this.volleyIndex,
       activeSide: this.activeSide,
       outcome: this.outcome,
-      player: {
-        id: this.player.id,
-        health: this.player.health,
-        alive: this.player.alive,
-        ammo: { ...this.player.inventory },
-        aim: { ...this.player.aim },
-      },
-      enemy: {
-        id: this.enemy.id,
-        health: this.enemy.health,
-        alive: this.enemy.alive,
-        ammo: { ...this.enemy.inventory },
-      },
+      outcomeReason: this.outcomeReason,
+      scores: { ...this.scores },
+      player: this.serializeTank(this.player),
+      enemy: this.serializeTank(this.enemy),
       controls: { ...this.playerAim },
       selectedAmmo: this.selectedAmmo,
       prediction: this.lastPrediction
