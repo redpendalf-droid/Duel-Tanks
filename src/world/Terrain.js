@@ -537,8 +537,9 @@ export class Terrain {
   }
 
   /**
-   * Raises a mound of packed earth: the mirror image of carveCrater, with the
-   * same index window and falloff. A mound only ever touches `heights`, never
+   * Raises a mound of packed earth: the counterpart of carveCrater, just as
+   * local (a 1.45 r skirt against its 1.55 r scorch window). A mound only ever
+   * touches `heights`, never
    * `baseHeights`, so a fresh battle starts on the pristine heightfield, and it
    * bumps `moundCount` instead of `craterCount` (craters are counted by the
    * stats panel and by the e2e checks).
@@ -568,7 +569,7 @@ export class Terrain {
         if (distance < safeRadius) {
           // A broad top with a domed crown: the mesh has a single layer, so a
           // wall must read as a steep slope rather than a spike.
-          const falloff = Math.pow(1 - distance / safeRadius, 0.85);
+          const falloff = Math.pow(clamp(1 - distance / safeRadius, 0, 1), 0.85);
           const crown = Math.cos((distance / safeRadius) * Math.PI) * 0.12 + 0.88;
           this.heights[index] = Math.min(
             TERRAIN.ceiling,
@@ -576,7 +577,11 @@ export class Terrain {
           );
           this.built[index] = Math.max(this.built[index], clamp(falloff * 1.4, 0, 1) * material);
         } else {
-          const tail = Math.pow(1 - (distance - safeRadius) / (skirtRadius - safeRadius), 1.6);
+          // The vertex window is a square around a round mound, so corner
+          // vertices land outside the skirt: their tail has to be clamped to
+          // zero. `Math.pow` of a negative base is NaN, and one NaN vertex
+          // would take the whole surface patch and every height query with it.
+          const tail = Math.pow(clamp(1 - (distance - safeRadius) / (skirtRadius - safeRadius), 0, 1), 1.6);
           this.heights[index] = Math.min(TERRAIN.ceiling, this.heights[index] + height * tail * 0.32);
           this.built[index] = Math.max(this.built[index], tail * 0.5 * material);
         }
