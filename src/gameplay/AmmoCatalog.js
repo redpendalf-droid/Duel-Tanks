@@ -14,8 +14,9 @@
  *   ammoLimit   – rounds per hand; Infinity means the shell never runs out.
  */
 import { HAND } from '../core/GameConfig.js';
+import { defineWeapon } from './WeaponSpec.js';
 
-export const AMMO = Object.freeze({
+const SHELLS = {
   standard: Object.freeze({
     id: 'standard',
     kind: 'standard',
@@ -372,7 +373,13 @@ export const AMMO = Object.freeze({
     trail: Object.freeze({ sampleThreshold: 1.15, smokeEvery: 3, flashScale: 1.2, shakeScale: 0.34 }),
     stats: Object.freeze({ damage: 8 }),
     ai: Object.freeze({ role: 'mobility', cost: 0.1, preferWhen: 'mobility', minTargetRatio: 0.3 }),
-  }),});
+  }),
+};
+
+/** @type {Readonly<Record<string, import('./WeaponSpec.js').WeaponSpec>>} */
+export const AMMO = Object.freeze(
+  Object.fromEntries(Object.entries(SHELLS).map(([id, shell]) => [id, defineWeapon(shell)])),
+);
 
 export const AMMO_ORDER = Object.freeze([
   'standard',

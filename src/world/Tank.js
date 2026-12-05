@@ -127,8 +127,8 @@ export class Tank {
   }
 
   /** Fresh manoeuvre budget at the start of a turn. */
-  beginTurnMove() {
-    this.moveSteps = MOVE.stepsPerRound;
+  beginTurnMove(steps = MOVE.stepsPerRound) {
+    this.moveSteps = steps;
     this.isMoving = false;
     this.moveT = 1;
   }

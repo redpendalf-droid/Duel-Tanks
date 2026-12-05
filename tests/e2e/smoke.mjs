@@ -6,7 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright-core';
 import { COMBAT, MODES, MOVE, WORLD } from '../../src/core/GameConfig.js';
-import { AMMO } from '../../src/gameplay/AmmoCatalog.js';
+import { AMMO, AMMO_ORDER } from '../../src/gameplay/AmmoCatalog.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -117,6 +117,11 @@ function stateSnapshot(page) {
   });
 }
 
+async function acceptDealtHand(page) {
+  await page.waitForFunction(() => window.__game.state === 'shop');
+  await page.keyboard.press('Enter');
+}
+
 async function run() {
   const chromePath = findChromium();
   assert.ok(
@@ -177,7 +182,7 @@ async function run() {
       protocol: document.querySelector('#mode-value').textContent,
       spec: document.querySelector('#mode-spec').textContent,
     }));
-    assert.deepEqual(menuModes.options, ['duel', 'classic']);
+    assert.deepEqual(menuModes.options, ['duel', 'classic', 'practice']);
     assert.deepEqual(menuModes.active, ['duel'], 'The duel model is armed by default');
     assert.equal(menuModes.protocol, 'ДУЭЛЬ');
 
@@ -202,6 +207,7 @@ async function run() {
     // Enter must launch the battle, and must not leak into PlayerController as FIRE.
     await page.focus('#start-button');
     await page.keyboard.press('Enter');
+    await acceptDealtHand(page);
     // The turn opens on manoeuvre: steps first, gunnery afterwards.
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const started = await stateSnapshot(page);
@@ -368,6 +374,7 @@ async function run() {
 
     // Restart from a live turn, then exercise cluster dud accounting.
     await page.evaluate(() => window.__TANK_GAME__.restart());
+    await acceptDealtHand(page);
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const restarted = await stateSnapshot(page);
     assert.equal(restarted.move.steps, MOVE.stepsPerRound, 'A restart restores the step budget');
@@ -426,6 +433,7 @@ async function run() {
 
     await page.focus('#result-restart');
     await page.keyboard.press('Enter');
+    await acceptDealtHand(page);
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const afterResultRestart = await stateSnapshot(page);
     assert.equal(afterResultRestart.state, 'player_move');
@@ -454,6 +462,7 @@ async function run() {
     );
 
     await page.keyboard.press('Enter');
+    await acceptDealtHand(page);
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const classicStart = await stateSnapshot(page);
     assert.equal(classicStart.mode, 'classic');
@@ -555,9 +564,61 @@ async function run() {
     assert.match(pointsResult.sub, /Залпов отыграны|залпов отыграны/);
     assert.equal(pointsResult.stats, 4, 'The shot statistics stay a four-column grid');
 
+    await page.goto(`${url}?test=1`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.__TANK_GAME__), null, { timeout: 15000 });
+    await page.click('.mode-option[data-mode="practice"]');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__game.state === 'player_move');
+    const practiceStart = await page.evaluate(() => ({
+      board: window.__TANK_GAME__.getState().board,
+      cards: [...document.querySelectorAll('[data-ammo]')].map((card) => [card.dataset.ammo, card.dataset.count]),
+      scoreHidden: getComputedStyle(document.querySelector('.tank-card__score')).display === 'none',
+      armourHidden: getComputedStyle(document.querySelector('.health-block')).display === 'none',
+      shopVisible: window.__game.hud.shopVisible,
+      moveBudget: document.querySelector('#move-steps').textContent,
+    }));
+    assert.deepEqual(practiceStart.cards, AMMO_ORDER.map((id) => [id, '∞']));
+    assert.deepEqual(practiceStart.board.hands.player, AMMO_ORDER.map((id) => ({ id, uses: 'unlimited' })));
+    assert.deepEqual(practiceStart.board.hands.enemy, []);
+    assert.equal(practiceStart.scoreHidden, true);
+    assert.equal(practiceStart.armourHidden, true);
+    assert.equal(practiceStart.shopVisible, false);
+    assert.equal(practiceStart.moveBudget, '∞');
+
+    // Pick a card that has a finite reserve in a duel, hit the target and return
+    // to the player without changing armour, charging ammo, or scoring.
+    await page.click('[data-ammo="heavy"]');
+    const practiceAim = await page.evaluate(() => {
+      const api = window.__TANK_GAME__;
+      api.readyToFire();
+      for (let power = 55; power <= 72; power += 1) {
+        const snapshot = api.setControls({ elevation: 52, power });
+        const impact = snapshot.prediction.impacts.find((candidate) => candidate.tankId === 'enemy');
+        if (impact) return impact;
+      }
+      return null;
+    });
+    assert.ok(practiceAim, 'The training gun must have a direct firing solution');
+    await page.click('#fire-button');
+    await advanceUntil(page, (game) => game.state === 'player_move' && game.stats.playerShots === 1);
+    const practice = await page.evaluate(() => ({ ...window.__TANK_GAME__.getState(),
+      charges: window.__game.player.inventory.heavy,
+    }));
+    assert.equal(practice.state, 'player_move');
+    assert.equal(practice.selectedAmmo, 'heavy');
+    assert.equal(practice.lastVolley.ammoId, 'heavy');
+    assert.deepEqual(practice.lastVolley.impacts[0].point, practiceAim.point);
+    assert.ok(practice.lastVolley.impacts[0].summary.totalDamage > 0);
+    assert.equal(practice.charges, Infinity);
+    assert.equal(practice.stats.enemyShots, 0);
+    assert.equal(practice.outcome, null);
+    assert.deepEqual(practice.board.score, { player: 0, enemy: 0 });
+    assert.deepEqual(practice.board.tanks.map((tank) => tank.health), [COMBAT.maxHealth, COMBAT.maxHealth]);
+    assert.ok(practice.board.terrain.revision > practiceStart.board.terrain.revision);
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu modes -> Enter start -> manoeuvre steps -> gunnery -> preview/live parity -> AI turn -> restart -> cluster dud -> result -> keyboard restart -> classic points decision.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points and practice.',
     );
   } finally {
     await browser?.close().catch(() => {});

@@ -1,5 +1,5 @@
 import { AMMO_ORDER, getAmmo } from '../gameplay/AmmoCatalog.js';
-import { MODES, MODE_ORDER } from '../core/GameConfig.js';
+import { BALLISTICS, COMBAT, MODES, MODE_ORDER } from '../core/GameConfig.js';
 import { formatNumber } from '../core/MathUtils.js';
 import './styles/hud.css';
 import './styles/overlays.css';
@@ -70,7 +70,7 @@ function modeRow(mode) {
     <div class="help-modes__row">
       <b>${mode.short}</b>
       <span>${mode.tagline}</span>
-      <em>${mode.volleys === Infinity ? 'ДО УНИЧТОЖЕНИЯ' : `${mode.volleys} ЗАЛПОВ`}</em>
+      <em>${mode.training ? mode.rule : mode.volleys === Infinity ? 'ДО УНИЧТОЖЕНИЯ' : `${mode.volleys} ЗАЛПОВ`}</em>
     </div>`;
 }
 
@@ -93,9 +93,9 @@ function healthBar(side) {
     <div class="health-block">
       <div class="health-block__head">
         <span class="health-block__label">${ICONS.shield}<span>БРОНЯ</span></span>
-        <span class="health-block__value" data-hp>120</span>
+        <span class="health-block__value" data-hp>${COMBAT.maxHealth}</span>
       </div>
-      <div class="health-track" role="progressbar" aria-valuemin="0" aria-valuemax="120" aria-valuenow="120" data-health-track>
+      <div class="health-track" role="progressbar" aria-valuemin="0" aria-valuemax="${COMBAT.maxHealth}" aria-valuenow="${COMBAT.maxHealth}" data-health-track>
         <i class="health-track__fill" data-health-fill></i>
         <i class="health-track__glint" data-health-glint></i>
         <span class="health-track__segments"></span>
@@ -218,17 +218,17 @@ export class HUD {
             <div class="control-grid">
               <label class="control">
                 <span class="control__label"><span>УГОЛ ВОЗВЫШЕНИЯ</span><b id="angle-value">49°</b></span>
-                <input type="range" id="elevation" min="8" max="82" step="1" value="49" aria-label="Угол возвышения" />
+                <input type="range" id="elevation" min="${BALLISTICS.minElevation}" max="${BALLISTICS.maxElevation}" step="1" value="${BALLISTICS.initialElevation}" aria-label="Угол возвышения" />
                 <span class="control__scale"><i></i><span>08°</span><span>82°</span></span>
               </label>
               <label class="control">
                 <span class="control__label"><span>МОЩНОСТЬ ВЫСТРЕЛА</span><b id="power-value">66</b></span>
-                <input type="range" id="power" min="30" max="100" step="1" value="66" aria-label="Мощность выстрела" />
+                <input type="range" id="power" min="${BALLISTICS.minPower}" max="${BALLISTICS.maxPower}" step="1" value="${BALLISTICS.initialPower}" aria-label="Мощность выстрела" />
                 <span class="control__scale"><i></i><span>30</span><span>100</span></span>
               </label>
               <label class="control control--azimuth">
                 <span class="control__label"><span>АЗИМУТ</span><b id="azimuth-value">+0.0°</b></span>
-                <input type="range" id="azimuth" min="-10" max="10" step="0.5" value="0" aria-label="Азимут" />
+                <input type="range" id="azimuth" min="${BALLISTICS.minAzimuth}" max="${BALLISTICS.maxAzimuth}" step="${BALLISTICS.azimuthIncrement}" value="${BALLISTICS.initialAzimuth}" aria-label="Азимут" />
                 <span class="control__scale control__scale--center"><span>−10°</span><i></i><span>+10°</span></span>
               </label>
             </div>
@@ -308,8 +308,8 @@ export class HUD {
             </div>
             <div class="start-screen__specs">
               <div><span>РЕЖИМ</span><b id="mode-spec">БРОНЯ РЕШАЕТ</b></div>
-              <div><span>ПРОТИВНИК</span><b>ТАКТИЧЕСКИЙ ИИ</b></div>
-              <div><span>СНАРЯДОВ</span><b>∞ / 3 / 2</b></div>
+              <div><span>ПРОТИВНИК</span><b id="mode-opponent">ТАКТИЧЕСКИЙ ИИ</b></div>
+              <div><span>СНАРЯДОВ</span><b id="mode-ammo">∞ / 3 / 2</b></div>
             </div>
           </div>
 
@@ -320,7 +320,7 @@ export class HUD {
               <strong>${playerIdentity.callsign}</strong>
               <small>${playerIdentity.designation}</small>
               <span class="start-brief__line"></span>
-              <em>120 ЕД. БРОНИ</em>
+              <em>${COMBAT.maxHealth} ЕД. БРОНИ</em>
             </div>
             <div class="start-brief__versus"><span></span><b>VS</b><span></span></div>
             <div class="start-brief__tank start-brief__tank--enemy">
@@ -328,7 +328,7 @@ export class HUD {
               <strong>${enemyIdentity.callsign}</strong>
               <small>${enemyIdentity.designation}</small>
               <span class="start-brief__line"></span>
-              <em>120 ЕД. БРОНИ</em>
+              <em>${COMBAT.maxHealth} ЕД. БРОНИ</em>
             </div>
             <div class="start-brief__intel">
               <span>РАЗВЕДДАННЫЕ</span>
@@ -659,17 +659,22 @@ export class HUD {
    * Arms the HUD with a victory model: the protocol label, the start-screen
    * selector, the score slots and the volley counter all read from one call.
    */
-  setMode({ id, title, short, rule, volleys, volleyIndex = 0, scores = {}, scored = false } = {}) {
+  setMode({ id, title, short, rule, volleys, volleyIndex = 0, scores = {}, scored = false, training = false } = {}) {
     this.mode = id;
     this.scored = scored;
+    this.training = training;
     this.q('#mode-value').textContent = short ?? title ?? '';
     this.q('#mode-spec').textContent = rule ?? '';
+    this.q('#mode-opponent').textContent = training ? 'МИШЕНЬ' : 'ТАКТИЧЕСКИЙ ИИ';
+    this.q('#mode-ammo').textContent = training ? 'ВСЕ · ∞' : '∞ / 3 / 2';
     this.root.querySelectorAll('[data-mode]').forEach((button) => {
       const active = button.dataset.mode === id;
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-pressed', String(active));
     });
     this.hud.classList.toggle('is-scored', scored);
+    this.hud.classList.toggle('is-training', training);
+    this.q('.tank-card--enemy .tank-card__role').textContent = training ? 'МИШЕНЬ' : 'ПРОТИВНИК';
     this.setVolley(volleyIndex, { limit: volleys });
     this.setScores(scores);
   }
@@ -792,8 +797,9 @@ export class HUD {
     const panel = this.q('#move-panel');
     panel.dataset.active = String(active);
     panel.classList.toggle('is-moving', isMoving);
-    this.q('#move-steps').textContent = String(Math.max(0, stepsLeft));
-    this.q('#move-total').textContent = `/ ${stepsTotal}`;
+    const unlimited = stepsTotal === Infinity;
+    this.q('#move-steps').textContent = unlimited ? '∞' : String(Math.max(0, stepsLeft));
+    this.q('#move-total').textContent = unlimited ? '' : `/ ${stepsTotal}`;
 
     const blocked = !active || isMoving;
     this.q('[data-move="-1"]').disabled = blocked || !canStepBackward;
@@ -801,11 +807,12 @@ export class HUD {
     this.q('#move-ready').disabled = !active;
 
     const pips = this.q('#move-pips');
-    if (pips.childElementCount !== stepsTotal) {
-      pips.innerHTML = Array.from({ length: stepsTotal }, () => '<i></i>').join('');
+    const pipCount = unlimited ? 0 : stepsTotal;
+    if (pips.childElementCount !== pipCount) {
+      pips.innerHTML = Array.from({ length: pipCount }, () => '<i></i>').join('');
     }
     // Pips drain from the left: what is still lit is what is still walkable.
-    const spent = Math.max(0, stepsTotal - stepsLeft);
+    const spent = unlimited ? 0 : Math.max(0, stepsTotal - stepsLeft);
     [...pips.children].forEach((pip, index) => {
       pip.classList.toggle('is-spent', index < spent);
     });
@@ -999,8 +1006,9 @@ export class HUD {
       enemy: !isPlayer,
     });
     const prefix = isPlayer ? 'ПО ВАМ' : 'ПОПАДАНИЕ';
+    const amount = this.training ? `${payload.amount} УРОНА` : `−${payload.amount} БРОНИ`;
     this.log(
-      `${prefix}: −${payload.amount} БРОНИ${payload.direct ? ' · ПРЯМОЕ' : payload.blocked ? ' · УКРЫТИЕ' : ''}`,
+      `${prefix}: ${amount}${payload.direct ? ' · ПРЯМОЕ' : payload.blocked ? ' · УКРЫТИЕ' : ''}`,
       isPlayer ? 'danger' : payload.direct ? 'success' : 'neutral',
     );
   }

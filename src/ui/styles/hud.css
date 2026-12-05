@@ -1974,6 +1974,10 @@ kbd {
   color: #ff8d5a;
 }
 
+.hud.is-training .health-block {
+  display: none;
+}
+
 /* Keep the arsenal on one line so the battlefield remains visible. */
 .ammo-list {
   grid-auto-flow: column;

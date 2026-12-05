@@ -1,3 +1,4 @@
+import { COMBAT } from '../core/GameConfig.js';
 import * as THREE from 'three';
 import { clamp, damp } from '../core/MathUtils.js';
 
@@ -116,7 +117,7 @@ export class HazardSystem {
         const distance = center.distanceTo(_point.set(zone.position.x, zone.position.y, zone.position.z));
         if (distance > zone.radius) continue;
         const falloff = clamp(1 - distance / zone.radius, 0, 1);
-        const amount = Math.round(zone.damagePerTurn * (0.45 + 0.55 * falloff));
+        const amount = Math.round(zone.damagePerTurn * (COMBAT.hazardEdgeDamageRatio + COMBAT.hazardFalloffDamageRatio * falloff));
         const hit = this.combat?.applyHit({
           tank,
           ammo: zone.ammo,
@@ -214,7 +215,8 @@ export class HazardSystem {
     for (const zone of this.zones) {
       const distance = center.distanceTo(_point.set(zone.position.x, zone.position.y, zone.position.z));
       if (distance > zone.radius) continue;
-      total += Math.round(zone.damagePerTurn * (0.45 + 0.55 * clamp(1 - distance / zone.radius, 0, 1)));
+      const falloff = clamp(1 - distance / zone.radius, 0, 1);
+      total += Math.round(zone.damagePerTurn * (COMBAT.hazardEdgeDamageRatio + COMBAT.hazardFalloffDamageRatio * falloff));
     }
     return total;
   }

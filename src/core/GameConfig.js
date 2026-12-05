@@ -22,6 +22,13 @@ export const WORLD = Object.freeze({
 export const TERRAIN = Object.freeze({
   floor: -2.2,
   ceiling: 27,
+  minDeformationRadius: 0.8,
+  crater: Object.freeze({
+    scorchRadiusScale: 1.55, falloff: 1.45, innerRimCenter: 0.92, innerRimWidth: 0.22,
+    innerRimHeight: 0.16, outerRimRadius: 1.35, outerRimCenter: 0.98,
+    outerRimWidth: 0.18, outerRimHeight: 0.18,
+  }),
+  mound: Object.freeze({ skirtRadiusScale: 1.45, falloff: 0.85, crownHeight: 0.12, crownBase: 0.88, skirtFalloff: 1.6, skirtHeight: 0.32 }),
 });
 
 export const CAMERA = Object.freeze({
@@ -70,6 +77,26 @@ export const MOVE = Object.freeze({
 export const BALLISTICS = Object.freeze({
   fixedStep: 1 / 120,
   maxFlightTime: 18,
+  maxAltitude: 160,
+  boundaryMargin: 0.8,
+  crossingRefinements: 9,
+  crestSamples: 3,
+  crestRefinements: 7,
+  maxStepsPerFrame: 240,
+  bounce: Object.freeze({ restitution: 0.55, friction: 0.78, skin: 0.06 }),
+  roll: Object.freeze({
+    skin: 0.28, entryRetention: 0.7, friction: 2.4, maxSpeed: 26,
+    minSpeed: 0.9, maxSteps: 1200, minSlopeProbe: 0.4, boundaryMargin: 0.6,
+  }),
+  dig: Object.freeze({
+    entryRetention: 0.75, decay: 0.55, gravityScale: 0.25,
+    floor: -1.2, boundaryMargin: 0.4, minSpeed: 1.2,
+  }),
+  homing: Object.freeze({ duration: 3, nearLimit: 0.65, captureRadius: 40, aimLift: 0.3, maxLead: 14, turnRate: 1.6 }),
+  fragment: Object.freeze({
+    count: 5, armTime: 0.2, spread: 2.65, lift: 1.7, fan: 2.1, drift: 1.25,
+    rise: 0.25, minVerticalSpeed: 1.4, verticalRetention: 0.12, spawnLift: 0.15, flightGrace: 0.5,
+  }),
   minPower: 30,
   maxPower: 100,
   baseSpeed: 28,
@@ -83,6 +110,8 @@ export const BALLISTICS = Object.freeze({
   initialAzimuth: 0,
   minAzimuth: -10,
   maxAzimuth: 10,
+  azimuthIncrement: 0.5,
+  keyboardRates: Object.freeze({ elevation: 13, power: 28, azimuth: 5.5 }),
 });
 
 export const COMBAT = Object.freeze({
@@ -90,6 +119,17 @@ export const COMBAT = Object.freeze({
   directHitMultiplier: 1.25,
   blockedLineOfSightMultiplier: 0.62,
   minDamage: 1,
+  splashFalloff: 1.25,
+  lineOfSight: Object.freeze({ nearLimit: 0.8, minSamples: 8, maxSamples: 26, sampleSpacing: 1.4, groundClearance: 0.22 }),
+  craterHeightScale: 9,
+  craterMinStrength: 0.35,
+  deformationMargin: 1.2,
+  defaultMoundRadiusScale: 1.3,
+  propBlastRadiusScale: 1.55,
+  defaultImpulseHorizontal: 8,
+  defaultImpulseVertical: 12,
+  hazardEdgeDamageRatio: 0.45,
+  hazardFalloffDamageRatio: 0.55,
   settlingDelay: 0.95,
 });
 
@@ -100,6 +140,19 @@ export const TURN = Object.freeze({
   gameOverDelay: 1400,
   // Tests can accelerate presentation delays with the ?test=1 query flag.
   testDelayScale: 0.08,
+  testTimeScale: 2.5,
+  aiPlanDelay: 0.12,
+  playerBannerDuration: 2200,
+  enemyThinkBannerDuration: 1900,
+  enemyFireBannerDuration: 1700,
+  hitBannerDuration: 2100,
+  missBannerDuration: 1800,
+  hazardBannerDuration: 1500,
+  hudSyncInterval: 0.1,
+  maxFrameDelta: 0.05,
+  debugStep: 1 / 60,
+  minTimeScale: 0.1,
+  maxTimeScale: 8,
 });
 
 export const IDENTITIES = Object.freeze({
@@ -163,9 +216,18 @@ export const MODES = Object.freeze({
     tagline: 'Десять залпов, победа по очкам',
     rule: 'ОЧКИ РЕШАЮТ',
   }),
+  practice: Object.freeze({
+    id: 'practice',
+    title: 'ТРЕНИРОВКА',
+    short: 'ПОЛИГОН',
+    volleys: Infinity,
+    training: true,
+    tagline: 'Все боеприпасы · стрельба по мишени',
+    rule: 'СВОБОДНАЯ СТРЕЛЬБА',
+  }),
 });
 
-export const MODE_ORDER = Object.freeze(['duel', 'classic']);
+export const MODE_ORDER = Object.freeze(['duel', 'classic', 'practice']);
 
 // Firing solution overlay: how many trajectories / impact markers the pool
 // can draw at once. Scatter shells already needed six; staged weapons such as
@@ -177,6 +239,37 @@ export const MODE_ORDER = Object.freeze(['duel', 'classic']);
  * gradually tightening solution instead of a frozen frame.
  */
 export const AI = Object.freeze({
+  defaultDifficulty: 0.62,
+  matchDifficulty: 0.73,
+  emergencyPower: 72,
+  fallbackPower: 70,
+  fallbackConfidence: 0.1,
+  maxEvaluationBatches: 512,
+  aimError: Object.freeze({
+    difficultyScale: 1.65, minMissRelief: 0.55, reliefPerMiss: 0.13,
+    elevationSigma: 1.15, elevationSkillScale: 0.9,
+    powerSigma: 1.5, powerSkillScale: 1.1,
+    azimuthSigma: 0.4, azimuthSkillScale: 0.6,
+  }),
+  valuation: Object.freeze({
+    ridgeShoulder: 0.22, dugInRidge: 1.4,
+    effectReach: 18, outOfReach: -3,
+    cover: Object.freeze({
+      ownArmourThreshold: 0.5, urgencyRange: 0.25, damageScale: 30, minDamageFactor: 0.25,
+      baseValue: 12, urgencyBonus: 60, ridgeThreshold: 1.6, ridgePenalty: 3,
+    }),
+    trench: Object.freeze({ dugInBonus: 5.5, openBonus: 1.2, blockedBonus: 2.5 }),
+    attrition: Object.freeze({ turns: 2, damage: 6, turnValue: 1.2, damageValue: 0.4, healthOffset: 0.5, dugInBonus: 2.5 }),
+    area: Object.freeze({ nearDistance: 28, nearPenalty: -2.5, distantBonus: 1.4, ridgeThreshold: 2.5, ridgePenalty: 2 }),
+    far: Object.freeze({ distance: 62, bonus: 2.4, penalty: -0.6 }),
+    near: Object.freeze({ distance: 34, bonus: 2.2 }),
+    mobilityPenalty: -2.5, lastRoundCost: 0.06, lethalBonus: 8,
+    directBonus: 10, noImpactDistance: 120, maxMissPenalty: 9, missPenaltyPerUnit: 0.055,
+    bounceFlightPenalty: 0.12, flightPenalty: 0.42, maxFlightPenalty: 4,
+    clearanceBaseline: 0.6, clearanceBonusPerUnit: 0.22, maxClearanceBonus: 2.4,
+    lowAngleThreshold: 24, lowAnglePenaltyPerDegree: 0.09, selfDamagePenalty: 1.6,
+    baseConfidence: 0.48, confidenceScoreScale: 85, minConfidence: 0.35, maxConfidence: 0.96,
+  }),
   planBudgetMs: 6,
   resumeBudgetMs: 4,
   cacheLimit: 512,
@@ -205,6 +298,8 @@ export const PREVIEW = Object.freeze({
   pathPool: 24,
   markerPool: 24,
   decimateStep: 180,
+  playerSample: 3,
+  refreshInterval: 0.16,
 });
 
 /**

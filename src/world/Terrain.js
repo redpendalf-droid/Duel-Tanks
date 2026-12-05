@@ -485,8 +485,9 @@ export class Terrain {
    * Returns the world-space crater centre on the surface.
    */
   carveCrater(point, radius, depth) {
-    const safeRadius = Math.max(0.8, radius);
-    const scorchRadius = safeRadius * 1.55;
+    const safeRadius = Math.max(TERRAIN.minDeformationRadius, radius);
+    const profile = TERRAIN.crater;
+    const scorchRadius = safeRadius * profile.scorchRadiusScale;
     const minX = point.x - scorchRadius;
     const maxX = point.x + scorchRadius;
     const minZ = point.z - scorchRadius;
@@ -505,11 +506,13 @@ export class Terrain {
         const distance = Math.hypot(x - point.x, z - point.z);
 
         if (distance < safeRadius) {
-          const falloff = Math.pow(1 - distance / safeRadius, 1.45);
-          const rim = Math.exp(-Math.pow((distance - safeRadius * 0.92) / (safeRadius * 0.22), 2)) * depth * 0.16;
+          const falloff = Math.pow(1 - distance / safeRadius, profile.falloff);
+          const offset = (distance - safeRadius * profile.innerRimCenter) / (safeRadius * profile.innerRimWidth);
+          const rim = Math.exp(-Math.pow(offset, 2)) * depth * profile.innerRimHeight;
           this.heights[index] = Math.max(TERRAIN.floor, this.heights[index] - depth * falloff + rim);
-        } else if (distance < safeRadius * 1.35) {
-          const rim = Math.exp(-Math.pow((distance - safeRadius * 0.98) / (safeRadius * 0.18), 2)) * depth * 0.18;
+        } else if (distance < safeRadius * profile.outerRimRadius) {
+          const offset = (distance - safeRadius * profile.outerRimCenter) / (safeRadius * profile.outerRimWidth);
+          const rim = Math.exp(-Math.pow(offset, 2)) * depth * profile.outerRimHeight;
           this.heights[index] += rim;
         }
 
@@ -545,8 +548,9 @@ export class Terrain {
    * stats panel and by the e2e checks).
    */
   addMound(point, radius, height, { material = 1 } = {}) {
-    const safeRadius = Math.max(0.8, radius);
-    const skirtRadius = safeRadius * 1.45;
+    const safeRadius = Math.max(TERRAIN.minDeformationRadius, radius);
+    const profile = TERRAIN.mound;
+    const skirtRadius = safeRadius * profile.skirtRadiusScale;
     const minX = point.x - skirtRadius;
     const maxX = point.x + skirtRadius;
     const minZ = point.z - skirtRadius;
@@ -569,8 +573,8 @@ export class Terrain {
         if (distance < safeRadius) {
           // A broad top with a domed crown: the mesh has a single layer, so a
           // wall must read as a steep slope rather than a spike.
-          const falloff = Math.pow(clamp(1 - distance / safeRadius, 0, 1), 0.85);
-          const crown = Math.cos((distance / safeRadius) * Math.PI) * 0.12 + 0.88;
+          const falloff = Math.pow(clamp(1 - distance / safeRadius, 0, 1), profile.falloff);
+          const crown = Math.cos((distance / safeRadius) * Math.PI) * profile.crownHeight + profile.crownBase;
           this.heights[index] = Math.min(
             TERRAIN.ceiling,
             this.heights[index] + height * falloff * crown,
@@ -581,8 +585,8 @@ export class Terrain {
           // vertices land outside the skirt: their tail has to be clamped to
           // zero. `Math.pow` of a negative base is NaN, and one NaN vertex
           // would take the whole surface patch and every height query with it.
-          const tail = Math.pow(clamp(1 - (distance - safeRadius) / (skirtRadius - safeRadius), 0, 1), 1.6);
-          this.heights[index] = Math.min(TERRAIN.ceiling, this.heights[index] + height * tail * 0.32);
+          const tail = Math.pow(clamp(1 - (distance - safeRadius) / (skirtRadius - safeRadius), 0, 1), profile.skirtFalloff);
+          this.heights[index] = Math.min(TERRAIN.ceiling, this.heights[index] + height * tail * profile.skirtHeight);
           this.built[index] = Math.max(this.built[index], tail * 0.5 * material);
         }
 

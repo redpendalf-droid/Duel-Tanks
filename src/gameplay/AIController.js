@@ -26,7 +26,7 @@ const now = () => performance.now();
  * (round, angles, power, terrain revision, target hull).
  */
 export class AIController {
-  constructor({ shooter, target, terrain, combat, tanks, difficulty = 0.62 }) {
+  constructor({ shooter, target, terrain, combat, tanks, difficulty = AI.defaultDifficulty }) {
     this.shooter = shooter;
     this.target = target;
     this.terrain = terrain;
@@ -62,7 +62,7 @@ export class AIController {
     const ownRatio = shooter.getHealthRatio();
     const midX = (target.x + shooter.x) / 2;
     const midZ = (target.z + shooter.z) / 2;
-    const shoulderX = midX - (target.x - shooter.x) * 0.22;
+    const shoulderX = midX - (target.x - shooter.x) * AI.valuation.ridgeShoulder;
     const ridgeHeight = Math.max(
       terrain.heightAt(midX, midZ) - terrain.heightAt(shooter.x, shooter.z),
       terrain.heightAt(shoulderX, midZ) - terrain.heightAt(shooter.x, shooter.z),
@@ -80,7 +80,7 @@ export class AIController {
       depression,
       // A crew that cannot be seen straight down the barrel is dug in: the
       // answer is a shell that arrives from above or from below.
-      dugIn: !lineOfSight || ridgeHeight > 1.4,
+      dugIn: !lineOfSight || ridgeHeight > AI.valuation.dugInRidge,
       targetId: target.id,
       targetHull: `${target.id}:${target.x.toFixed(1)}:${target.z.toFixed(1)}:${target.health}`,
     };
@@ -121,42 +121,45 @@ export class AIController {
     const { distance, targetRatio, ownRatio, ridgeHeight, dugIn } = situation;
     // A round that cannot even reach the neighbourhood of the target has no
     // situational value: it is being spent on terrain, not on the enemy.
-    const reaches = candidate.closestDistance <= 18;
+    const { effectReach, outOfReach, cover, trench, attrition, area, far, near, mobilityPenalty } = AI.valuation;
+    const reaches = candidate.closestDistance <= effectReach;
     switch (entry.preferWhen) {
       case 'cover': {
         // A wall buys a turn: the crew prices it as the shell it will not have to
         // take. It only pays when trading fire is losing anyway, so the threshold
         // is steep, while throwing dirt at a hull we cannot reach is a waste.
-        if (!reaches) return -3;
-        const desperate = clamp((0.5 - ownRatio) / 0.25, 0, 1);
-        const value = 12 * clamp(candidate.damage / 30, 0.25, 1) + desperate * 60;
-        return value - (ridgeHeight > 1.6 ? 3 : 0);
+        if (!reaches) return outOfReach;
+        const desperate = clamp((cover.ownArmourThreshold - ownRatio) / cover.urgencyRange, 0, 1);
+        const damageFactor = clamp(candidate.damage / cover.damageScale, cover.minDamageFactor, 1);
+        const value = cover.baseValue * damageFactor + desperate * cover.urgencyBonus;
+        return value - (ridgeHeight > cover.ridgeThreshold ? cover.ridgePenalty : 0);
       }
       case 'trench':
         // Burrowing reaches a hull that flat fire cannot.
-        return (dugIn ? 5.5 : 1.2) + (situation.lineOfSight ? 0 : 2.5);
+        return (dugIn ? trench.dugInBonus : trench.openBonus) + (situation.lineOfSight ? 0 : trench.blockedBonus);
       case 'attrition': {
-        if (!reaches) return -3;
+        if (!reaches) return outOfReach;
         const hazard = candidate.ammo.hazard ?? {};
         // Fire is worth more the longer it burns and the more armour is left to
         // wear down; it is wasted on a burning wreck.
         return (
-          (hazard.turns ?? 2) * 1.2 +
-          (hazard.damagePerTurn ?? 6) * 0.4 * (0.5 + targetRatio) +
-          (dugIn ? 2.5 : 0)
+          (hazard.turns ?? attrition.turns) * attrition.turnValue +
+          (hazard.damagePerTurn ?? attrition.damage) * attrition.damageValue * (attrition.healthOffset + targetRatio) +
+          (dugIn ? attrition.dugInBonus : 0)
         );
       }
       case 'area':
-        return (distance < 28 ? -2.5 : 1.4) - (ridgeHeight > 2.5 ? 2 : 0);
+        return (distance < area.nearDistance ? area.nearPenalty : area.distantBonus) -
+          (ridgeHeight > area.ridgeThreshold ? area.ridgePenalty : 0);
       case 'far':
-        return distance > 62 ? 2.4 : -0.6;
+        return distance > far.distance ? far.bonus : far.penalty;
       case 'near':
-        return distance < 34 ? 2.2 : 0;
+        return distance < near.distance ? near.bonus : 0;
       case 'finisher':
         return 0;
       case 'mobility':
         // Nothing for the commander to roll away from yet: a last resort.
-        return -2.5;
+        return mobilityPenalty;
       default:
         return 0;
     }
@@ -168,10 +171,10 @@ export class AIController {
       if (!candidate) continue;
       const entry = this.ammoTable(candidate.ammoId);
       let cost = entry.cost ?? 0;
-      if (this.shooter.inventory[candidate.ammoId] <= 1) cost += 0.06;
+      if (this.shooter.inventory[candidate.ammoId] <= 1) cost += AI.valuation.lastRoundCost;
 
       let score = candidate.score * (1 - cost);
-      if (this.target.health - candidate.damage <= 0) score += 8;
+      if (this.target.health - candidate.damage <= 0) score += AI.valuation.lethalBonus;
       if (entry.finishRatio && situation.targetRatio <= entry.finishRatio) {
         score += entry.finishBonus ?? 0;
       }
@@ -263,17 +266,18 @@ export class AIController {
       ? this.combat.estimateImpactDamage({ impact: mainImpact, ammo, targetTank: shooter })
       : 0;
 
+    const weights = AI.valuation;
     let score = damage;
-    if (direct) score += 10;
-    if (!Number.isFinite(closestDistance)) closestDistance = 120;
-    score -= Math.min(9, closestDistance * 0.055);
+    if (direct) score += weights.directBonus;
+    if (!Number.isFinite(closestDistance)) closestDistance = weights.noImpactDistance;
+    score -= Math.min(weights.maxMissPenalty, closestDistance * weights.missPenaltyPerUnit);
     // A bouncing shell spends its flight rolling, and a long arc is not a
     // drawback for a round that is meant to arrive late.
-    const flightWeight = ammo.bounce?.count > 0 ? 0.12 : 0.42;
-    score -= Math.min(4, prediction.duration * flightWeight);
-    score += clamp((minClearance - 0.6) * 0.22, 0, 2.4);
-    score -= Math.max(0, 24 - elevation) * 0.09;
-    score -= target.alive ? selfDamage * 1.6 : 0;
+    const flightWeight = ammo.bounce?.count > 0 ? weights.bounceFlightPenalty : weights.flightPenalty;
+    score -= Math.min(weights.maxFlightPenalty, prediction.duration * flightWeight);
+    score += clamp((minClearance - weights.clearanceBaseline) * weights.clearanceBonusPerUnit, 0, weights.maxClearanceBonus);
+    score -= Math.max(0, weights.lowAngleThreshold - elevation) * weights.lowAnglePenaltyPerDegree;
+    score -= target.alive ? selfDamage * weights.selfDamagePenalty : 0;
 
     const candidate = {
       ammoId,
@@ -541,7 +545,11 @@ export class AIController {
     if (!best) {
       const plan = this.fallbackPlan();
       plan.truncated = !search.done;
-      this.shooter.setAim(search.previousElevation ?? 52, search.previousAzimuth ?? 0, true);
+      this.shooter.setAim(
+        search.previousElevation ?? BALLISTICS.initialElevation,
+        search.previousAzimuth ?? BALLISTICS.initialAzimuth,
+        true,
+      );
       this.lastPlan = plan;
       this.thinking = !search.done;
       return plan;
@@ -549,11 +557,12 @@ export class AIController {
 
     // A real commander is not a laser: add human-like aiming error, softened
     // after repeated misses to keep the duel flowing.
-    const skillError = (1 - this.difficulty) * 1.65;
-    const missRelief = Math.max(0.55, 1 - this.missStreak * 0.13);
-    const angleSigma = (1.15 + skillError * 0.9) * missRelief;
-    const powerSigma = (1.5 + skillError * 1.1) * missRelief;
-    const azimuthSigma = (0.4 + skillError * 0.6) * missRelief;
+    const error = AI.aimError;
+    const skillError = (1 - this.difficulty) * error.difficultyScale;
+    const missRelief = Math.max(error.minMissRelief, 1 - this.missStreak * error.reliefPerMiss);
+    const angleSigma = (error.elevationSigma + skillError * error.elevationSkillScale) * missRelief;
+    const powerSigma = (error.powerSigma + skillError * error.powerSkillScale) * missRelief;
+    const azimuthSigma = (error.azimuthSigma + skillError * error.azimuthSkillScale) * missRelief;
 
     const elevation = clamp(
       best.elevation + gaussianRandom() * angleSigma,
@@ -575,6 +584,7 @@ export class AIController {
       this.shooter.setAim(search.previousElevation, search.previousAzimuth, true);
     }
 
+    const { baseConfidence, confidenceScoreScale, minConfidence, maxConfidence } = AI.valuation;
     const plan = {
       ammoId: best.ammoId,
       ammo: best.ammo,
@@ -583,7 +593,7 @@ export class AIController {
       azimuth,
       expectedDamage: best.damage,
       direct: best.direct,
-      confidence: clamp(0.48 + best.score / 85, 0.35, 0.96),
+      confidence: clamp(baseConfidence + best.score / confidenceScoreScale, minConfidence, maxConfidence),
       predictedImpact: best.prediction.impacts[0]?.point ?? null,
       flightTime: best.flightTime,
       reason: best.direct ? 'DIRECT SOLUTION' : best.damage > 0 ? 'SPLASH SOLUTION' : 'BALLISTIC SEARCH',
@@ -603,11 +613,11 @@ export class AIController {
     const fallbackAmmo = this.availableAmmo()[0] ?? 'standard';
     return {
       ammoId: fallbackAmmo,
-      elevation: 52,
-      power: 70,
-      azimuth: 0,
+      elevation: BALLISTICS.initialElevation,
+      power: AI.fallbackPower,
+      azimuth: BALLISTICS.initialAzimuth,
       expectedDamage: 0,
-      confidence: 0.1,
+      confidence: AI.fallbackConfidence,
       fallback: true,
       truncated: false,
     };
@@ -635,12 +645,12 @@ export class AIController {
     // reason to lock the frame up.
     let guard = 0;
     if (precise) {
-      while (!this.search.done && guard < 512) {
+      while (!this.search.done && guard < AI.maxEvaluationBatches) {
         guard += 1;
         this.advanceSearch();
       }
     } else {
-      while (!this.search.done && this.search.phase === 'coarse' && guard < 512) {
+      while (!this.search.done && this.search.phase === 'coarse' && guard < AI.maxEvaluationBatches) {
         guard += 1;
         this.advanceSearch();
       }

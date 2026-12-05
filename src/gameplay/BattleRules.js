@@ -93,7 +93,10 @@ export function resolveOutcome({ mode = DEFAULT_MODE, alive = {}, scores = {}, v
   };
   const ongoing = { finished: false, outcome: null, reason: OUTCOME_REASON.ongoing, scores: normalizedScores };
 
-  // Destruction decides immediately in every mode.
+  const rules = getMode(mode);
+  if (rules.training) return ongoing;
+
+  // Destruction decides immediately in the competitive modes.
   if (!playerAlive && !enemyAlive) {
     return { finished: true, outcome: OUTCOME.draw, reason: OUTCOME_REASON.destroyed, scores: normalizedScores };
   }
@@ -105,7 +108,7 @@ export function resolveOutcome({ mode = DEFAULT_MODE, alive = {}, scores = {}, v
   }
 
   // Classic mode ends on the volley limit and is decided by points.
-  const limit = getMode(mode).volleys;
+  const limit = rules.volleys;
   if (Number.isFinite(limit) && volleysPlayed >= limit) {
     if (normalizedScores.player > normalizedScores.enemy) {
       return { finished: true, outcome: OUTCOME.victory, reason: OUTCOME_REASON.points, scores: normalizedScores };

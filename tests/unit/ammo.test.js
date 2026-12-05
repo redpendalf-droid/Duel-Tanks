@@ -64,6 +64,21 @@ describe('ammo catalog', () => {
     }
   });
 
+  it('exposes the weapon spec alongside the current engine fields', () => {
+    for (const ammo of AMMO_LIST) {
+      expect(ammo.delivery).toBe('projectile');
+      expect(ammo.flight).toBe(ammo.behavior);
+      expect(ammo.trigger).toBe(ammo.fuse);
+      expect(ammo.uses).toBe(ammo.ammoLimit);
+      expect(ammo.score.weight).toBe(ammo.scoreWeight);
+      expect(ammo.terrain.mode).toBeDefined();
+      expect(ammo.presentation.trail).toBe(ammo.trail);
+      expect(ammo.payload[0]).toEqual({ type: 'explosion', damage: ammo.damage, radius: ammo.blastRadius });
+    }
+    expect(AMMO.napalm.payload.map(({ type }) => type)).toContain('hazard');
+    expect(AMMO.jumpjets.payload.map(({ type }) => type)).toContain('impulse');
+  });
+
   it('carries presentation tuning instead of kind checks', () => {
     for (const id of AMMO_ORDER) {
       const { trail } = AMMO[id];

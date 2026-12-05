@@ -220,7 +220,7 @@ class Projectile {
     let iterations = 0;
     // Rolling spends a distance budget, digging a depth budget; both advance in
     // the same fixed steps as free flight, so preview and live shell agree.
-    while (this.accumulator >= fixed && this.active && iterations < 240) {
+    while (this.accumulator >= fixed && this.active && iterations < BALLISTICS.maxStepsPerFrame) {
       this.accumulator -= fixed;
       iterations += 1;
 

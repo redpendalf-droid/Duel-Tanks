@@ -1,3 +1,5 @@
+import { BALLISTICS } from '../core/GameConfig.js';
+
 /**
  * Keyboard layer. It only translates held keys into intent; Game remains the
  * single owner of aim state and turn validation.
@@ -60,9 +62,9 @@ export class PlayerController {
     if (!elevationDirection && !powerDirection && !azimuthDirection) return;
 
     this.actions.adjust({
-      elevation: elevationDirection * 13 * dt,
-      power: powerDirection * 28 * dt,
-      azimuth: azimuthDirection * 5.5 * dt,
+      elevation: elevationDirection * BALLISTICS.keyboardRates.elevation * dt,
+      power: powerDirection * BALLISTICS.keyboardRates.power * dt,
+      azimuth: azimuthDirection * BALLISTICS.keyboardRates.azimuth * dt,
     });
   }
 

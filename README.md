@@ -2,7 +2,7 @@
 
 [![Three.js](https://img.shields.io/badge/Three.js-0.187-000?logo=three.js&logoColor=white)](https://threejs.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
-[![Tests](https://img.shields.io/badge/tests-143%20passing-2ea043)](#тестирование)
+[![Tests](https://img.shields.io/badge/tests-144%20passing-2ea043)](#тестирование)
 
 Пошаговая артиллерийская дуэль в 2.5D на **Three.js + Vite**: два танка, разрушаемый холмистый ландшафт, одиннадцать типов оружия, честная баллистика и ИИ-командир, который решает ту же задачу стрельбы, что и игрок — тем же кодом.
 
@@ -35,6 +35,7 @@ pnpm preview
 | --- | --- | --- |
 | **ДУЭЛЬ БРОНИ** | Броня решает | Полное уничтожение машины противника |
 | **10 ЗАЛПОВ** | Очки решают | Больше очков после десяти залпов; прямое попадание даёт очко ×1.25 |
+| **ТРЕНИРОВКА** | Весь арсенал, бесконечные заряды и шаги | Свободная стрельба по мишени без счёта и ответного огня |
 
 Режим выбирается на стартовом экране и переключается там же в любой момент до начала боя. В режиме очков на ленте хода появляется счётчик «ЗАЛП 03 / 10», а над танком всплывает начисленное очко.
 
@@ -158,7 +159,7 @@ HUD собран в три слоя: игровое поле (`z-index` 0), ин
 ## Тестирование
 
 ```bash
-pnpm test        # unit: 143 тестов (ballistics, combat, hazards, terrain, movement, battle rules, ammo, AI, HUD, core)
+pnpm test        # unit: 144 теста (ballistics, combat, hazards, terrain, movement, battle rules, ammo, AI, HUD, core)
 pnpm build       # production-сборка
 ```
 
@@ -195,6 +196,7 @@ node tests/e2e/capture.mjs
 
 ```js
 __TANK_GAME__.getState();
+__TANK_GAME__.getState().board;
 __TANK_GAME__.setMode('classic');
 __TANK_GAME__.setControls({ elevation: 52, power: 57, ammo: 'napalm' });
 __TANK_GAME__.selectAmmo('builder');

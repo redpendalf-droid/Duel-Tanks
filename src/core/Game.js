@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import {
+  AI,
   BALLISTICS,
-  COMBAT,
   DEFAULT_MODE,
   HAND,
   IDENTITIES,
   MODES,
   MOVE,
+  PREVIEW,
   TURN,
   WORLD,
 } from './GameConfig.js';
 import { clamp, mulberry32 } from './MathUtils.js';
 import { EventBus } from './EventBus.js';
-import { AMMO, dealHand, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
+import { AMMO, AMMO_ORDER, dealHand, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
 import { simulateShot } from '../gameplay/Ballistics.js';
 import {
   OUTCOME_REASON,
@@ -22,6 +23,7 @@ import {
   resolveOutcome,
   scoreVolley,
 } from '../gameplay/BattleRules.js';
+import { snapshotBoard } from '../gameplay/BoardState.js';
 import { CombatSystem } from '../gameplay/CombatSystem.js';
 import { HazardSystem } from '../gameplay/HazardSystem.js';
 import { AIController } from '../gameplay/AIController.js';
@@ -101,7 +103,7 @@ export class Game {
       terrain: this.world.terrain,
       combat: this.combat,
       tanks: this.tanks,
-      difficulty: 0.73,
+      difficulty: AI.matchDifficulty,
     });
 
     this.playerAim = {
@@ -134,7 +136,7 @@ export class Game {
 
     const params = new URLSearchParams(window.location.search);
     this.testMode = params.get('test') === '1';
-    this.timeScale = this.testMode ? 2.5 : 1;
+    this.timeScale = this.testMode ? TURN.testTimeScale : 1;
     this.delayScale = this.testMode ? TURN.testDelayScale : 1;
 
     // One RNG stream owns every deal of the match: the seed is either fixed
@@ -276,13 +278,18 @@ export class Game {
     return this.handSeed;
   }
 
-  /**
-   * Deals a hand to both crews and installs the loadout in the tanks. The
-   * player always keeps a usable selection, so a battle never starts empty.
-   */
+  createPlayerHand() {
+    if (!getMode(this.mode).training) return dealHand(this.handRng);
+    return {
+      ids: [...AMMO_ORDER],
+      inventory: Object.fromEntries(AMMO_ORDER.map((id) => [id, Infinity])),
+    };
+  }
+
+  /** Installs both loadouts and selects the first usable player round. */
   dealHands() {
-    const player = dealHand(this.handRng);
-    const enemy = dealHand(this.handRng);
+    const player = this.createPlayerHand();
+    const enemy = getMode(this.mode).training ? { ids: [], inventory: {} } : dealHand(this.handRng);
     this.playerHand = player.ids;
     this.enemyHand = enemy.ids;
     this.player.setHand(player.ids, player.inventory);
@@ -313,6 +320,8 @@ export class Game {
     this.world.reset();
     this.projectiles.clear();
     this.combat.clear();
+    const { training } = getMode(this.mode);
+    this.combat.preserveArmour = Boolean(training);
     this.hazards.clear();
     this.ai.reset();
     this.player.reset();
@@ -347,7 +356,7 @@ export class Game {
     this.hud.setControlValues(this.playerAim);
     this.syncMode();
     this.world.cameraRig.reset();
-    if (withShop) {
+    if (withShop && !training) {
       this.state = 'shop';
       this.hud.showShop({
         seed: this.handSeed,
@@ -374,7 +383,7 @@ export class Game {
     // The turn opens on manoeuvre: the player spends steps, then switches to
     // gunnery (which is the only state that may fire).
     this.state = 'player_move';
-    this.player.beginTurnMove();
+    this.player.beginTurnMove(getMode(this.mode).training ? Infinity : MOVE.stepsPerRound);
     this.player.setActive(true);
     this.enemy.setActive(false);
     this.ensureSelectedAmmo();
@@ -392,7 +401,7 @@ export class Game {
       initial ? 'ВАШ ХОД' : 'ВАШ ХОД',
       volleyLabel,
       'player',
-      2200,
+      TURN.playerBannerDuration,
     );
     this.audio.playTurn('player');
     this.predictionDirty = true;
@@ -464,7 +473,7 @@ export class Game {
       active: this.state === 'player_move',
       isMoving: this.player.isMoving,
       stepsLeft: this.player.moveSteps,
-      stepsTotal: MOVE.stepsPerRound,
+      stepsTotal: getMode(this.mode).training ? Infinity : MOVE.stepsPerRound,
       canStepBackward: Boolean(options.backward),
       canStepForward: Boolean(options.forward),
     });
@@ -480,7 +489,7 @@ export class Game {
     this.world.preview.hide();
     this.hud.setTurn(this.turn, 'enemy');
     this.hud.setPhase('enemy_thinking', { side: 'enemy' });
-    this.hud.showBanner('ПРОТИВНИК', 'ЦЕЛЬ ЗАХВАЧЕНА', 'РАСЧЁТ БАЛЛИСТИЧЕСКОГО РЕШЕНИЯ', 'enemy', 1900);
+    this.hud.showBanner('ПРОТИВНИК', 'ЦЕЛЬ ЗАХВАЧЕНА', 'РАСЧЁТ БАЛЛИСТИЧЕСКОГО РЕШЕНИЯ', 'enemy', TURN.enemyThinkBannerDuration);
     this.audio.playTurn('enemy');
     this.schedule(TURN.aiThinkDelay / 1000, () => this.beginEnemySolution());
   }
@@ -492,7 +501,7 @@ export class Game {
       side: 'enemy',
       sub: 'ОРУДИЕ НАВОДИТСЯ · РАСЧЁТ',
     });
-    this.schedule(0.12, () => {
+    this.schedule(TURN.aiPlanDelay, () => {
       if (this.state !== 'enemy_aiming' || !this.enemy.alive) return;
       let plan;
       try {
@@ -504,9 +513,9 @@ export class Game {
       if (!plan) {
         plan = {
           ammoId: 'standard',
-          elevation: 52,
-          power: 72,
-          azimuth: 0,
+          elevation: BALLISTICS.initialElevation,
+          power: AI.emergencyPower,
+          azimuth: BALLISTICS.initialAzimuth,
           expectedDamage: 0,
         };
       }
@@ -570,7 +579,7 @@ export class Game {
     this.stats.enemyShots += 1;
     this.state = 'enemy_firing';
     this.hud.setPhase('enemy_firing', { side: 'enemy' });
-    this.hud.showBanner('ПРОТИВНИК', 'ОГОНЬ', 'ВХОДЯЩИЙ СНАРЯД · УКРЫТИЕ', 'danger', 1700);
+    this.hud.showBanner('ПРОТИВНИК', 'ОГОНЬ', 'ВХОДЯЩИЙ СНАРЯД · УКРЫТИЕ', 'danger', TURN.enemyFireBannerDuration);
     this.enemy.setActive(true);
     this.player.setActive(false);
     this.launchVolley(this.enemy, solution);
@@ -597,7 +606,7 @@ export class Game {
       context: { terrain: this.world.terrain, tanks: this.tanks },
       ignoreTankId: tank.id,
       collect: true,
-      sampleEvery: 3,
+      sampleEvery: PREVIEW.playerSample,
       targetPoint,
     });
     return { ammo, ammoId, shot, prediction, targetPoint, muzzle, speed, aim };
@@ -712,6 +721,7 @@ export class Game {
     this.predictionDirty = true;
     this.applyVolleyImpulses(result);
 
+    const { training } = getMode(this.mode);
     const target = result.owner === this.player ? this.enemy : this.player;
     let targetDamage = 0;
     let targetHit = false;
@@ -730,12 +740,14 @@ export class Game {
 
     if (!anyDestroyed) {
       if (targetHit) {
+        const playerShot = result.owner === this.player;
+        const description = playerShot ? 'ЦЕЛЬ ПОВРЕЖДЕНА' : 'БРОНЯ ВЫДЕРЖАЛА';
         this.hud.showBanner(
-          result.owner === this.player ? 'ЗАЛП' : 'ВХОДЯЩИЙ УРОН',
-          targetDamage > 0 ? `−${targetDamage} БРОНИ` : 'ПОПАДАНИЕ',
-          result.owner === this.player ? 'ЦЕЛЬ ПОВРЕЖДЕНА' : 'БРОНЯ ВЫДЕРЖАЛА',
-          result.owner === this.player ? 'success' : 'danger',
-          2100,
+          playerShot ? 'ЗАЛП' : 'ВХОДЯЩИЙ УРОН',
+          training || targetDamage === 0 ? 'ПОПАДАНИЕ' : `−${targetDamage} БРОНИ`,
+          training ? 'МИШЕНЬ ПОРАЖЕНА' : description,
+          playerShot ? 'success' : 'danger',
+          TURN.hitBannerDuration,
         );
       } else {
         const dud = result.impacts.some((impact) => impact.dud);
@@ -751,7 +763,7 @@ export class Game {
                 ? 'СНАРЯД ПОТЕРЯН'
                 : 'СНАРЯД УШЁЛ В ГРУНТ',
           'neutral',
-          1800,
+          TURN.missBannerDuration,
         );
       }
     }
@@ -841,7 +853,9 @@ export class Game {
 
     // Classic mode is decided on points, so scoring rides along with the real
     // damage bookkeeping: one place, one source of truth (see BattleRules).
-    const points = scoreVolley(result, { directBonus: getMode(this.mode).scoreDirectBonus });
+    const mode = getMode(this.mode);
+    if (mode.training) return;
+    const points = scoreVolley(result, { directBonus: mode.scoreDirectBonus });
     if (points > 0) {
       this.scores[isPlayer ? 'player' : 'enemy'] += points;
       this.hud.showScoreAward({ point: target.getDamageCenter(), points, own: isPlayer });
@@ -856,7 +870,7 @@ export class Game {
   resolveHazards() {
     const summary = this.hazards.tickTurn();
     this.hud.setHazards(this.hazards.state());
-    if (summary.hits.length === 0) return summary;
+    if (getMode(this.mode).training || summary.hits.length === 0) return summary;
     for (const hit of summary.hits) {
       const own = hit.tank === this.player;
       this.hud.log(
@@ -870,7 +884,7 @@ export class Game {
       `−${summary.totalDamage} БРОНИ`,
       own ? 'ВАШ БОРТ В ОГНЕ' : 'БОРТ ЦЕРБЕРА В ОГНЕ',
       own ? 'danger' : 'success',
-      1500,
+      TURN.hazardBannerDuration,
     );
     this.world.cameraRig.addShake(0.16);
     this.audio.playExplosion({ intensity: 0.45, pan: own ? -0.4 : 0.4 });
@@ -894,7 +908,7 @@ export class Game {
       this.finishBattle();
       return;
     }
-    if (this.activeSide === 'player') {
+    if (this.activeSide === 'player' && !getMode(this.mode).training) {
       this.startEnemyTurn();
     } else {
       this.startPlayerTurn(false);
@@ -998,7 +1012,7 @@ export class Game {
 
   /** Replaces a spent hand with a fresh deal from the same stream. */
   redealHand() {
-    const hand = dealHand(this.handRng);
+    const hand = this.createPlayerHand();
     this.playerHand = hand.ids;
     this.player.setHand(hand.ids, hand.inventory);
     this.selectedAmmo = this.playerHand.find((id) => this.player.canUseAmmo(id)) ?? this.playerHand[0];
@@ -1102,7 +1116,7 @@ export class Game {
     this.predictionTimer -= dt;
     if (!force && !this.predictionDirty && this.predictionTimer > 0) return;
     this.predictionDirty = false;
-    this.predictionTimer = 0.16;
+    this.predictionTimer = PREVIEW.refreshInterval;
     const solution = this.computeSolution(this.player, this.selectedAmmo, this.playerAim);
     if (!solution) {
       this.world.preview.hide();
@@ -1254,7 +1268,7 @@ export class Game {
     this.world.update(dt);
     this.hudSyncTimer -= dt;
     if (this.hudSyncTimer <= 0) {
-      this.hudSyncTimer = 0.1;
+      this.hudSyncTimer = TURN.hudSyncInterval;
       this.syncMoveHud();
       this.syncHud(false);
     }
@@ -1268,7 +1282,7 @@ export class Game {
 
   frame(timestamp) {
     if (this.disposed) return;
-    const rawDt = clamp((timestamp - this.lastTimestamp) / 1000, 0, 0.05);
+    const rawDt = clamp((timestamp - this.lastTimestamp) / 1000, 0, TURN.maxFrameDelta);
     this.lastTimestamp = timestamp;
     this.step(rawDt * this.timeScale);
     this.render();
@@ -1277,8 +1291,8 @@ export class Game {
 
   /** Test hook: step simulation deterministically without waiting on rAF. */
   advance(seconds, { render = true } = {}) {
-    const steps = Math.max(1, Math.ceil(seconds * 60));
-    for (let i = 0; i < steps; i += 1) this.step(1 / 60);
+    const steps = Math.max(1, Math.ceil(seconds / TURN.debugStep));
+    for (let i = 0; i < steps; i += 1) this.step(TURN.debugStep);
     if (render) this.render();
   }
 
@@ -1324,6 +1338,13 @@ export class Game {
         : null,
     });
     return {
+      board: snapshotBoard({
+        terrain: this.world.terrain,
+        tanks: this.tanks,
+        hazards: this.hazards,
+        scores: this.scores,
+        volleyIndex: this.volleyIndex,
+      }),
       state: this.state,
       mode: this.mode,
       turn: this.turn,
@@ -1361,7 +1382,7 @@ export class Game {
   }
 
   setTimeScale(scale) {
-    this.timeScale = clamp(Number(scale) || 1, 0.1, 8);
+    this.timeScale = clamp(Number(scale) || 1, TURN.minTimeScale, TURN.maxTimeScale);
   }
 
   dispose() {

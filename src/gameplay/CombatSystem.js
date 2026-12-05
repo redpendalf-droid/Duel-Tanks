@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMBAT, WORLD } from '../core/GameConfig.js';
+import { COMBAT } from '../core/GameConfig.js';
 import { clamp } from '../core/MathUtils.js';
 import { getStageAmmo } from './AmmoCatalog.js';
 import { isPointInBounds } from './Ballistics.js';
@@ -22,18 +22,20 @@ export class CombatSystem {
     this.bus = bus;
     this.activeVolleys = new Set();
     this.lastSummary = null;
+    this.preserveArmour = false;
   }
 
   hasLineOfSight(from, to) {
     const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
-    if (distance < 0.8) return true;
-    const steps = Math.min(26, Math.max(8, Math.ceil(distance / 1.4)));
+    const { nearLimit, minSamples, maxSamples, sampleSpacing, groundClearance } = COMBAT.lineOfSight;
+    if (distance < nearLimit) return true;
+    const steps = clamp(Math.ceil(distance / sampleSpacing), minSamples, maxSamples);
     for (let i = 1; i < steps; i += 1) {
       const t = i / steps;
       const x = from.x + (to.x - from.x) * t;
       const y = from.y + (to.y - from.y) * t;
       const z = from.z + (to.z - from.z) * t;
-      if (y < this.terrain.heightAt(x, z) + 0.22) return false;
+      if (y < this.terrain.heightAt(x, z) + groundClearance) return false;
     }
     return true;
   }
@@ -42,7 +44,7 @@ export class CombatSystem {
     const radius = ammo.blastRadius;
     if (!direct && distance > radius) return 0;
     const normalized = clamp(distance / radius, 0, 1);
-    const falloff = Math.pow(1 - normalized, 1.25);
+    const falloff = Math.pow(1 - normalized, COMBAT.splashFalloff);
     const base = ammo.damage * (direct ? COMBAT.directHitMultiplier : falloff);
     return Math.max(direct ? ammo.damage : 0, base);
   }
@@ -111,7 +113,7 @@ export class CombatSystem {
     _blastCenter.copy(blastPoint);
     const groundHeight = this.terrain.heightAt(blastPoint.x, blastPoint.z);
     const heightAboveGround = Math.max(0, blastPoint.y - groundHeight);
-    const craterStrength = clamp(1 - heightAboveGround / 9, 0.35, 1);
+    const craterStrength = clamp(1 - heightAboveGround / COMBAT.craterHeightScale, COMBAT.craterMinStrength, 1);
     const radius = ammo.blastRadius;
     const normal = impactType === 'terrain' ? this.terrain.normalAt(blastPoint.x, blastPoint.z) : null;
 
@@ -119,9 +121,9 @@ export class CombatSystem {
     // `crater` digs, `raise` piles earth up, `none` leaves the ground alone.
     const terrainMode = ammo.terrain?.mode ?? 'crater';
     let crater = false;
-    if (isPointInBounds(blastPoint, 1.2) && terrainMode !== 'none') {
+    if (isPointInBounds(blastPoint, COMBAT.deformationMargin) && terrainMode !== 'none') {
       if (terrainMode === 'raise') {
-        const moundRadius = ammo.craterRadius * (ammo.terrain.radiusScale ?? 1.3) * craterStrength;
+        const moundRadius = ammo.craterRadius * (ammo.terrain.radiusScale ?? COMBAT.defaultMoundRadiusScale) * craterStrength;
         const moundHeight = ammo.terrain.height * craterStrength;
         const mound = this.terrain.addMound(blastPoint, moundRadius, moundHeight);
         crater = true;
@@ -145,7 +147,7 @@ export class CombatSystem {
       }
     }
 
-    const destroyedProps = this.scenery?.onExplosion(blastPoint, ammo.craterRadius * 1.55) ?? 0;
+    const destroyedProps = this.scenery?.onExplosion(blastPoint, ammo.craterRadius * COMBAT.propBlastRadiusScale) ?? 0;
 
     this.effects.explosion({
       position: blastPoint,
@@ -218,8 +220,8 @@ export class CombatSystem {
         const length = Math.hypot(dx, dz) || 1;
         summary.impulses.push({
           tank,
-          horizontal: (ammo.impulse.horizontal ?? 8) * falloff,
-          vertical: (ammo.impulse.vertical ?? 12) * falloff,
+          horizontal: (ammo.impulse.horizontal ?? COMBAT.defaultImpulseHorizontal) * falloff,
+          vertical: (ammo.impulse.vertical ?? COMBAT.defaultImpulseVertical) * falloff,
           directionX: dx / length,
           directionZ: dz / length,
           distance,
@@ -261,7 +263,7 @@ export class CombatSystem {
     const rounded = Math.round(amount);
     if (rounded < COMBAT.minDamage) return null;
     const wasAlive = tank.alive;
-    const applied = tank.damage(rounded);
+    const applied = this.preserveArmour ? rounded : tank.damage(rounded);
     if (!applied) return null;
     const hit = {
       tank,
