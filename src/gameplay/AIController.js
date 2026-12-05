@@ -44,6 +44,9 @@ export class AIController {
     this.search = null;
     this.cache = new Map();
     this.simulations = 0;
+    // The commander prices every candidate in the same air the shell will fly
+    // through; the game pushes the current vector here on each turn.
+    this.wind = { x: 0, z: 0 };
   }
 
   createContext() {
@@ -217,6 +220,7 @@ export class AIController {
       sampleEvery,
       this.terrain.revision ?? 0,
       situation.targetHull,
+      this.wind.x.toFixed(3), this.wind.z.toFixed(3),
       shooter.x, shooter.baseY, shooter.z, pose?.pitch, pose?.bank,
       situation.tactical ? `${situation.scored}:${situation.remaining}:${situation.ahead}:${shooter.health}:${this.shooter.moveSteps}:${situation.board.fire}:${shooter.inTunnel}:${this.target.inTunnel}:${this.target.buried}` : '',
     ].join('|');
@@ -252,6 +256,7 @@ export class AIController {
       speed,
       power,
       gravity: WORLD.gravity,
+      wind: this.wind,
       ammo,
     };
     const prediction = simulateShot({

@@ -36,6 +36,8 @@ try {
     moveStep: (direction) => game.movePlayer(direction),
     readyToFire: () => game.finishMovePhase(),
     setMode: (modeId) => game.setMode(modeId),
+    setWind: (level) => game.setWindLevel(level),
+    getWind: () => ({ ...game.wind, level: game.windLevel }),
     selectAmmo: (id) => game.selectAmmo(id),
     setControls: (values = {}) => {
       if (values.elevation !== undefined) game.setControl('elevation', values.elevation);

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AMMO_ORDER, getAmmo } from '../../src/gameplay/AmmoCatalog.js';
-import { MODES, MODE_ORDER } from '../../src/core/GameConfig.js';
+import { MODES, MODE_ORDER, WIND } from '../../src/core/GameConfig.js';
 
 /**
  * The HUD owns a lot of static markup - the manual and the arsenal table are
@@ -142,5 +142,50 @@ describe('HUD markup', () => {
     hud.setHazards([]);
     expect(hud.hazardStrip.hidden).toBe(true);
     expect(hud.hazardList.innerHTML).toBe('');
+  });
+
+  it('offers every wind level on the start screen, separate from the mode cards', () => {
+    const markup = globalThis.__markup;
+    expect(markup.split('class="wind-option"').length - 1).toBe(WIND.order.length);
+    // The mode cards are counted by the e2e suite; wind must not join them.
+    expect(markup.split('class="mode-option').length - 1).toBe(MODE_ORDER.length);
+    for (const id of WIND.order) {
+      expect(markup, id).toContain(`data-wind="${id}"`);
+      expect(markup, id).toContain(WIND.levels[id].title);
+    }
+  });
+
+  it('shows the wind strength, direction and armed level in one call', () => {
+    const hud = globalThis.__hud;
+    hud.setWind({ level: 'high', speed: 7.4, sign: 1 });
+    expect(hud.windValue.textContent).toBe('7.4 →');
+    expect(hud.windValue.dataset.flow).toBe('right');
+    expect(hud.windSpec.textContent).toBe('СИЛЬНЫЙ');
+    expect(hud.startWind.textContent).toContain('СИЛЬНЫЙ');
+
+    hud.setWind({ level: 'medium', speed: 4.8, sign: -1 });
+    expect(hud.windValue.textContent).toBe('4.8 ←');
+    expect(hud.windValue.dataset.flow).toBe('left');
+
+    // Armed but not drawn: the menu state, not a calm turn.
+    hud.setWind({ level: 'low', speed: 2.4, sign: 0 });
+    expect(hud.windValue.textContent).toBe('2.4 ·');
+    expect(hud.windValue.dataset.flow).toBe('calm');
+
+    hud.setWind({ level: 'none', speed: 0, sign: 0 });
+    expect(hud.windValue.textContent).toBe('0.0 ·');
+    expect(hud.windSpec.textContent).toBe('ШТИЛЬ');
+  });
+
+  it('reports field statuses: burning crews and standing walls', () => {
+    const hud = globalThis.__hud;
+    hud.setFieldState({ burning: { player: true, enemy: false }, walls: 2 });
+    expect(hud.wallCount.textContent).toBe('2');
+    expect(hud.cards.player.classList.contains('is-burning')).toBe(true);
+    expect(hud.cards.enemy.classList.contains('is-burning')).toBe(false);
+
+    hud.setFieldState({ burning: { player: false, enemy: false }, walls: 0 });
+    expect(hud.wallCount.textContent).toBe('0');
+    expect(hud.cards.player.classList.contains('is-burning')).toBe(false);
   });
 });

@@ -124,6 +124,26 @@
   background: rgba(88, 224, 192, 0.65);
 }
 
+/* Wind is a live board fact: the arrow is the direction the shells drift. */
+.top-rail__center .wind-dot {
+  background: rgba(148, 190, 175, 0.35);
+}
+
+.top-rail__center .wind-dot[data-flow='right'],
+.top-rail__center .wind-dot[data-flow='left'] {
+  background: rgba(255, 196, 120, 0.85);
+}
+
+#wind-value {
+  min-width: 44px;
+  color: var(--ink-dim);
+}
+
+#wind-value[data-flow='right'],
+#wind-value[data-flow='left'] {
+  color: #ffc478;
+}
+
 .tools {
   display: flex;
   gap: 6px;
@@ -422,6 +442,26 @@
 .tank-card__state {
   color: var(--side-accent);
   font-weight: 600;
+}
+
+/* A crew standing in fire: the status word and the card edge both warn. */
+.tank-card.is-burning {
+  border-color: rgba(255, 138, 70, 0.5);
+}
+
+.tank-card.is-burning .tank-card__state {
+  color: #ff9d5c;
+  animation: burn-state 1.6s ease-in-out infinite;
+}
+
+@keyframes burn-state {
+  0%,
+  100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tank-card.is-burning .tank-card__state { animation: none; }
 }
 
 /* Points only matter in a scored mode, so the slot stays hidden otherwise. */
@@ -1290,7 +1330,7 @@ kbd {
 }
 
 .telemetry__grid div:last-child {
-  grid-column: span 2;
+  grid-column: auto;
 }
 
 .telemetry__grid span {
@@ -1305,6 +1345,23 @@ kbd {
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+
+.telemetry__walls {
+  border-left-color: rgba(147, 186, 174, 0.14);
+}
+
+.telemetry__walls.is-active {
+  border-left-color: rgba(255, 196, 120, 0.7);
+  background: rgba(42, 28, 8, 0.35);
+}
+
+#wall-count {
+  color: var(--ink-dim);
+}
+
+#wall-count.is-active {
+  color: #ffc478;
 }
 
 .telemetry__note {

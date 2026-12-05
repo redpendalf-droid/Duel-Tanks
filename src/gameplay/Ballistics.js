@@ -70,7 +70,14 @@ export function directionFromAngles(elevationDegrees, azimuthDegrees, facingSign
   };
 }
 
-export function createProjectileState({ position, direction, speed, gravity = WORLD.gravity, ammo = null }) {
+export function createProjectileState({
+  position,
+  direction,
+  speed,
+  gravity = WORLD.gravity,
+  ammo = null,
+  wind = null,
+}) {
   const normalized = normalizeVector(direction);
   return {
     position: { x: position.x, y: position.y, z: position.z },
@@ -81,6 +88,9 @@ export function createProjectileState({ position, direction, speed, gravity = WO
       z: normalized.z * speed,
     },
     gravity,
+    // Uniform side drift, in world units per second². Always a plain copy so a
+    // shot's wind cannot be changed underneath a running simulation.
+    wind: { x: Number(wind?.x) || 0, z: Number(wind?.z) || 0 },
     time: 0,
     stepCount: 0,
     // Phase bookkeeping. Budgets come from the catalog and are consumed by the
@@ -103,6 +113,12 @@ export function stepProjectile(state, dt) {
   state.previous.z = state.position.z;
 
   state.velocity.y -= state.gravity * dt;
+  // Wind is a constant horizontal acceleration, so every shell keeps its
+  // heading and merely drifts downhill of its aim.
+  if (state.wind) {
+    state.velocity.x += state.wind.x * dt;
+    state.velocity.z += state.wind.z * dt;
+  }
   state.position.x += state.velocity.x * dt;
   state.position.y += state.velocity.y * dt;
   state.position.z += state.velocity.z * dt;
@@ -787,6 +803,8 @@ function childState(parent, velocity, stageIndex, spawnLift = BALLISTICS.fragmen
     previous: { ...parent.position },
     velocity: { ...velocity },
     gravity: parent.gravity,
+    // Fragments keep the wind of the shell that spawned them.
+    wind: parent.wind ? { ...parent.wind } : { x: 0, z: 0 },
     time: 0,
     stepCount: 0,
     phase: PHASE.BALLISTIC,
@@ -957,6 +975,7 @@ export function createShotLaunches(shot, ammo = shot.ammo) {
       speed: shot.speed,
       gravity: ammo?.flight === 'straight' ? 0 : (shot.gravity ?? WORLD.gravity) * (ammo?.gravityScale ?? 1),
       ammo,
+      wind: shot.wind ?? null,
     });
     if (payloadOf(ammo, 'tracer')) state.angleOffset = offset * (pattern.elevationSpread ?? 0);
     state.seed = shot.seed == null ? projectileSeed(state.position, state.velocity) : (shot.seed + index) >>> 0;

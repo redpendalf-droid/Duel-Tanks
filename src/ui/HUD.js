@@ -1,6 +1,6 @@
 import { AMMO_ORDER, getAmmo } from '../gameplay/AmmoCatalog.js';
 import { minAimElevation, payloadOf } from '../gameplay/WeaponSpec.js';
-import { BALLISTICS, COMBAT, MODES, MODE_ORDER } from '../core/GameConfig.js';
+import { BALLISTICS, COMBAT, MODES, MODE_ORDER, WIND } from '../core/GameConfig.js';
 import { formatNumber } from '../core/MathUtils.js';
 import './styles/hud.css';
 import './styles/overlays.css';
@@ -62,6 +62,7 @@ function arsenalRow(ammo) {
       <span class="help-weapons__code">${ammo.code}</span>
       <b class="help-weapons__name">${ammo.name}</b>
       <span class="help-weapons__trait">${ammoTrait(ammo)}</span>
+      <span class="help-weapons__counter">${SHOP_COUNTERPLAY[ammo.id] ?? ''}</span>
       <span class="help-weapons__damage">${ammo.stats.damage}</span>
     </div>`;
 }
@@ -183,6 +184,8 @@ export class HUD {
     this.muted = false;
     this.currentAmmo = 'standard';
     this.phase = 'menu';
+    this.burning = { player: false, enemy: false };
+    this.walls = 0;
     this.build(player.identity, enemy.identity);
     this.bind();
   }
@@ -195,7 +198,7 @@ export class HUD {
             <span class="brand__mark">${ICONS.target}</span>
             <span class="brand__text"><b>TACTICAL TANK COMBAT</b><small>2.5D · ARTILLERY DUEL</small></span>
           </div>
-          <div class="top-rail__center"><span>СЕКТОР</span><b>07 · АРКТУР</b><i></i><span>ПРОТОКОЛ</span><b id="mode-value">ДУЭЛЬ</b></div>
+          <div class="top-rail__center"><span>СЕКТОР</span><b>07 · АРКТУР</b><i></i><span>ПРОТОКОЛ</span><b id="mode-value">ДУЭЛЬ</b><i class="wind-dot" id="wind-dot"></i><span>ВЕТЕР</span><b id="wind-value">0.0</b></div>
           <div class="tools">
             <button class="tool-button" type="button" data-action="mute" aria-label="Выключить звук" title="Звук">${ICONS.sound}</button>
             <button class="tool-button" type="button" data-action="help" aria-label="Управление" title="Управление">${ICONS.help}</button>
@@ -296,6 +299,7 @@ export class HUD {
               <div><span>ДАЛЬНОСТЬ</span><b id="impact-distance">—</b></div>
               <div><span>ВРЕМЯ</span><b id="flight-time">—</b></div>
               <div><span>ОЖИД. УРОН</span><b id="expected-damage">—</b></div>
+              <div class="telemetry__walls" id="wall-cell"><span>СТЕНЫ</span><b id="wall-count">0</b></div>
             </div>
             <p class="telemetry__note" id="solution-note">Дуга прогноза рассчитана тем же интегратором, что и полёт снаряда.</p>
             <p id="tracer-hint" class="telemetry__tracer" role="status" hidden></p>
@@ -346,6 +350,17 @@ export class HUD {
                 }).join('')}
               </div>
             </div>
+            <div class="wind-switch" role="group" aria-label="Ветер">
+              <span class="wind-switch__label">ВЕТЕР · ПОПРАВКА К УГЛУ</span>
+              <div class="wind-switch__row">
+                ${WIND.order.map((levelId) => {
+                  const level = WIND.levels[levelId];
+                  return `<button class="wind-option" type="button" data-wind="${levelId}" aria-pressed="false">
+                  <b>${level.title}</b><small>${level.speed ? `${level.short} М/С` : 'НЕТ'}</small>
+                </button>`;
+                }).join('')}
+              </div>
+            </div>
             <div class="start-screen__actions">
               <button class="start-button" type="button" id="start-button">
                 <span class="start-button__icon">${ICONS.target}</span>
@@ -358,6 +373,7 @@ export class HUD {
               <div><span>РЕЖИМ</span><b id="mode-spec">БРОНЯ РЕШАЕТ</b></div>
               <div><span>ПРОТИВНИК</span><b id="mode-opponent">ТАКТИЧЕСКИЙ ИИ</b></div>
               <div><span>БОЕКОМПЛЕКТ</span><b id="mode-ammo">ДРАФТ 10 ИЗ 20</b></div>
+              <div><span>ВЕТЕР</span><b id="wind-spec">ШТИЛЬ</b></div>
             </div>
           </div>
 
@@ -411,7 +427,7 @@ export class HUD {
           </svg>
         </div>
 
-        <div class="start-screen__ticker"><span>СИСТЕМА: ОНЛАЙН</span><span>ВЕТЕР: 0.0 М/С</span><span>ВИДИМОСТЬ: 4.2 КМ</span><span>ПРОТОТИП · СБОРКА 1.0</span></div>
+        <div class="start-screen__ticker"><span>СИСТЕМА: ОНЛАЙН</span><span id="start-wind">ВЕТЕР: ШТИЛЬ</span><span>ВИДИМОСТЬ: 4.2 КМ</span><span>ПРОТОТИП · СБОРКА 1.0</span></div>
       </section>
 
       <section class="result-screen" id="result-screen" aria-hidden="true">
@@ -473,18 +489,21 @@ export class HUD {
           <div class="help-modes">${MODE_ORDER.map((id) => modeRow(MODES[id])).join('')}</div>
           <h3 class="help-section">АРСЕНАЛ</h3>
           <div class="help-weapons">
-            <div class="help-weapons__head"><span>КОД</span><span>ОРУЖИЕ</span><span>ОСОБЕННОСТЬ</span><span>УРОН</span></div>
+            <div class="help-weapons__head"><span>КОД</span><span>ОРУЖИЕ</span><span>ОСОБЕННОСТЬ</span><span>КОНТР-ИГРА</span><span>УРОН</span></div>
             ${AMMO_ORDER.map((id) => arsenalRow(getAmmo(id))).join('')}
           </div>
           <div class="help-notes">
-            <p><b>БАЛЛИСТИКА.</b> Снаряд летит по физической дуге. Чем выше мощность, тем дальше залп. Высокие углы позволяют перебросить снаряд через хребет.</p>
-            <p><b>БОЕПРИПАСЫ.</b> В классике экипажи по очереди берут по 10 оружий из общего списка, каждое на один выстрел. В дуэли арсенал выдаёт 4–6 оружий по 5–8 зарядов. На полигоне доступны все оружия с бесконечными зарядами.</p>
-            <p><b>РЕЛЬЕФ.</b> Воронки меняют ландшафт и влияют на последующие выстрелы. Наведите курсор на дугу прогноза, чтобы оценить решение.</p>
-            <p><b>ОСОБЫЕ СНАРЯДЫ.</b> Рикошет отскакивает от склонов трижды, каток катится по грунту, крот вгрызается в землю и взрывается под поверхностью, вал насыпает укрытие, охотник доворачивает на цель, шрапнель раскрывается дважды, напалм оставляет горящую зону на несколько ходов, прыжок толкает свой экипаж по направлению выстрела.</p>
-            <p><b>ЗОНЫ.</b> Огонь напалма горит несколько ходов и обжигает любой танк в радиусе в начале его хода; список активных зон — в индикаторе «ГОРЯЩИЕ ЗОНЫ». Насыпанный вал работает как укрытие: он гасит настильные выстрелы, но его можно срыть воронкой.</p>
-            <p><b>МАНЁВР.</b> В классике есть четыре шага на матч, в дуэли — четыре на ход, а на полигоне лимита нет. Крутой подъём, обрыв или воронка могут помешать шагу. Чтобы стрелять, сначала нажмите «К ПРИЦЕЛУ».</p>
+            <p><b>БАЛЛИСТИКА.</b> Снаряд летит по физической дуге. Чем выше мощность, тем дальше залп. Высокие углы позволяют перебросить снаряд через хребет. Прогноз считается тем же шагом интегратора, что и живой полёт, поэтому точка падения не расходится с дугой.</p>
+            <p><b>БОЕПРИПАСЫ.</b> В классике экипажи по очереди берут по 10 оружий из общего списка, каждое на один выстрел: порядок выстрелов — половина стратегии. В дуэли арсенал выдаёт 5 оружий по 5–8 зарядов. На полигоне доступны все оружия с бесконечными зарядами.</p>
+            <p><b>ОЧКИ.</b> В классике брони нет: прямое попадание и близкий разрыв приносят стрелявшему разные очки, самоурон их отнимает, а побеждает тот, кто набрал больше за десять залпов. В дуэли и на полигоне полоска брони возвращается.</p>
+            <p><b>ВЕТЕР.</b> Перед боем выберите силу ветра: штиль, слабый, средний или сильный. Ветер сносит снаряд в сторону и меняет направление каждый ход; его значение и стрелка видны в верхней строке. Прогноз, командир противника и снаряд считают один и тот же вектор, поэтому поправка всегда видна заранее.</p>
+            <p><b>РЕЛЬЕФ.</b> Воронки, траншеи и насыпи меняют ландшафт и влияют на последующие выстрелы. Землеройные снаряды прокладывают проезжие норы, а вал и волшебная стена перекрывают линию огня. Укрытие за гребнем гасит настильные выстрелы, но его можно срыть.</p>
+            <p><b>ГЛАГОЛЫ ОРУЖИЯ.</b> Снаряды делятся — в воздухе, при ударе или при подъёме. Отскоки и качение продолжают путь по грунту. Оружие может рыть, насыпать, строить стены, прокладывать норы, таранить грунт, поднимать свой танк, лететь по проводам (Tracer) или обжигать площадь. Смотрите столбец «КОНТР-ИГРА»: у каждого глагола есть ответ.</p>
+            <p><b>ЗОНЫ.</b> Огонь напалма горит несколько ходов и обжигает любой танк в радиусе в начале его хода; список активных зон — в индикаторе «ГОРЯЩИЕ ЗОНЫ», а горящий танк помечается в своей карточке. Счётчик «СТЕНЫ» показывает, сколько стен ещё перекрывают сектор.</p>
+            <p><b>СОСТОЯНИЯ.</b> «ЗАСЫПАН» — танк завален грунтом и тратит ход на раскопки кнопкой FIRE. «В НОРЕ» — корпус внутри норы: сверху его прикрывает грунт, зато из норы можно выйти шагом. «ГОРИТ» — танк стоит в горящей зоне и получит урон в начале своего хода.</p>
+            <p><b>МАНЁВР.</b> В классике есть четыре шага на матч, в дуэли — четыре на ход, а на полигоне лимита нет. Крутой подъём, обрыв или воронка могут помешать шагу, а Jump Jets переносит танк по дуге без ограничений рельефа. Чтобы стрелять, сначала нажмите «К ПРИЦЕЛУ».</p>
           </div>
-          <footer><span>СОВЕТ: ПРЯМОЕ ПОПАДАНИЕ НАНОСИТ ПОВЫШЕННЫЙ УРОН</span><button type="button" class="ghost-button" data-close-help>ПОНЯТНО</button></footer>
+          <footer><span>СОВЕТ: ВЕТЕР ВИДЕН В ПРОГНОЗЕ — ОН СНОСИТ И ВАШ, И ЧУЖОЙ СНАРЯД</span><button type="button" class="ghost-button" data-close-help>ПОНЯТНО</button></footer>
         </div>
       </section>
     `;
@@ -499,6 +518,11 @@ export class HUD {
     this.logList = this.q('#log-list');
     this.hazardStrip = this.q('#hazard-strip');
     this.hazardList = this.q('#hazard-list');
+    this.wallCell = this.q('#wall-cell');
+    this.wallCount = this.q('#wall-count');
+    this.windValue = this.q('#wind-value');
+    this.windSpec = this.q('#wind-spec');
+    this.startWind = this.q('#start-wind');
     this.damageLayer = this.q('#damage-layer');
     this.targetMarker = this.q('#target-marker');
     this.cards = {
@@ -575,6 +599,13 @@ export class HUD {
         // Drop focus: a focused button would swallow the next Space/FIRE key.
         button.blur();
         this.actions.setMode(button.dataset.mode);
+      });
+    });
+
+    this.root.querySelectorAll('[data-wind]').forEach((button) => {
+      button.addEventListener('click', () => {
+        button.blur();
+        this.actions.setWind?.(button.dataset.wind);
       });
     });
 
@@ -808,9 +839,49 @@ export class HUD {
     this.setScores(scores);
   }
 
+  /**
+   * Wind is a board fact like the score: one call updates the top-rail readout,
+   * the start-screen specification and the armed selector. `sign === 0` means
+   * "armed but not drawn yet" (menu), which is not the same as a calm turn.
+   */
+  setWind({ level = WIND.defaultLevel, speed = 0, sign = 0 } = {}) {
+    const config = WIND.levels[level] ?? WIND.levels[WIND.defaultLevel];
+    const arrow = sign > 0 ? '→' : sign < 0 ? '←' : '·';
+    this.windValue.textContent = `${speed.toFixed(1)} ${arrow}`;
+    this.windValue.dataset.flow = sign > 0 ? 'right' : sign < 0 ? 'left' : 'calm';
+    const dot = this.q('#wind-dot');
+    if (dot) dot.dataset.flow = this.windValue.dataset.flow;
+    if (this.windSpec) this.windSpec.textContent = config.title;
+    if (this.startWind) {
+      this.startWind.textContent = speed > 0
+        ? `ВЕТЕР: ${config.title} · ${speed.toFixed(1)} М/С`
+        : `ВЕТЕР: ${config.title}`;
+    }
+    this.root.querySelectorAll('[data-wind]').forEach((button) => {
+      const active = button.dataset.wind === level;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  /**
+   * Board-level statuses, refreshed on every HUD sync: which crew is standing
+   * in fire, and how many walls still cut the sector.
+   */
+  setFieldState({ burning = {}, walls = 0 } = {}) {
+    this.burning = { player: Boolean(burning.player), enemy: Boolean(burning.enemy) };
+    this.walls = walls;
+    if (this.wallCount) {
+      this.wallCount.textContent = String(walls);
+      this.wallCount.classList.toggle('is-active', walls > 0);
+    }
+    if (this.wallCell) this.wallCell.classList.toggle('is-active', walls > 0);
+    if (this.cards.player) this.cards.player.classList.toggle('is-burning', this.burning.player);
+    if (this.cards.enemy) this.cards.enemy.classList.toggle('is-burning', this.burning.enemy);
+  }
+
   /** "ЗАЛП 03 / 10" in the turn ribbon; a duel has no volley counter. */
-  setVolley(volleyIndex = 0, { limit = Infinity } = {}) {
-    const slot = this.q('#volley-slot');
+  setVolley(volleyIndex = 0, { limit = Infinity } = {}) {    const slot = this.q('#volley-slot');
     if (!Number.isFinite(limit)) {
       slot.hidden = true;
       slot.textContent = '';
@@ -1014,9 +1085,17 @@ export class HUD {
           : 'КРИТИЧЕСКИЙ УРОН';
     status.classList.toggle('is-critical', ratio <= 0.4 || !tank.alive);
     card.classList.toggle('is-destroyed', !tank.alive);
-    const terrainStatus = tank.buried ? 'ЗАСЫПАН' : tank.inTunnel ? 'В НОРЕ' : null;
+    // Field statuses outrank "АКТИВЕН": what the board is doing to the hull
+    // matters more than whose turn it is.
+    const fieldStatus = tank.buried
+      ? 'ЗАСЫПАН'
+      : tank.inTunnel
+        ? 'В НОРЕ'
+        : this.burning[side]
+          ? 'ГОРИТ'
+          : null;
     const activeStatus = card.classList.contains('is-active') ? 'АКТИВЕН' : 'ОЖИДАНИЕ';
-    card.querySelector('[data-tank-state]').textContent = tank.alive ? terrainStatus ?? activeStatus : 'УНИЧТОЖЕН';
+    card.querySelector('[data-tank-state]').textContent = tank.alive ? fieldStatus ?? activeStatus : 'УНИЧТОЖЕН';
   }
 
   setPrediction(prediction, { ammo, expectedDamage = 0, targetHit = false, dud = false, from = null } = {}) {

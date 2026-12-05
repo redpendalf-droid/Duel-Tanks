@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright-core';
-import { COMBAT, MODES, MOVE, WORLD } from '../../src/core/GameConfig.js';
+import { COMBAT, MODES, MOVE, WIND, WORLD } from '../../src/core/GameConfig.js';
 import { AMMO, AMMO_ORDER, dealDuelHand } from '../../src/gameplay/AmmoCatalog.js';
 import { mulberry32 } from '../../src/core/MathUtils.js';
 
@@ -221,6 +221,36 @@ async function run() {
     await page.press('.mode-option[data-mode="duel"]', 'Enter');
     const backToDuel = await page.evaluate(() => window.__game.mode);
     assert.equal(backToDuel, 'duel', 'The selector must switch back');
+
+    // --- phase 7: the wind is a pre-battle setting ------------------------
+    const windMenu = await page.evaluate(() => ({
+      options: [...document.querySelectorAll('.wind-option')].map((button) => button.dataset.wind),
+      active: [...document.querySelectorAll('.wind-option.is-active')].map((button) => button.dataset.wind),
+      value: document.querySelector('#wind-value').textContent,
+      spec: document.querySelector('#wind-spec').textContent,
+    }));
+    assert.deepEqual(windMenu.options, ['none', 'low', 'medium', 'high']);
+    assert.deepEqual(windMenu.active, ['none'], 'Calm is armed by default');
+    assert.equal(windMenu.spec, 'ШТИЛЬ');
+    assert.match(windMenu.value, /^0\.0/u);
+
+    await page.click('.wind-option[data-wind="high"]');
+    const armedWind = await page.evaluate(() => ({
+      level: window.__TANK_GAME__.getWind().level,
+      pressed: document.querySelector('.wind-option[data-wind="high"]').getAttribute('aria-pressed'),
+      spec: document.querySelector('#wind-spec').textContent,
+      ticker: document.querySelector('#start-wind').textContent,
+      state: window.__game.state,
+    }));
+    assert.equal(armedWind.level, 'high');
+    assert.equal(armedWind.pressed, 'true');
+    assert.equal(armedWind.spec, 'СИЛЬНЫЙ');
+    assert.match(armedWind.ticker, /СИЛЬНЫЙ/u);
+    assert.equal(armedWind.state, 'menu', 'Arming the wind must not start the battle');
+
+    // Back to calm: the rest of the suite keeps the sea it was tuned on.
+    await page.click('.wind-option[data-wind="none"]');
+    assert.equal(await page.evaluate(() => window.__TANK_GAME__.getWind().level), 'none');
 
     // Enter must launch the battle, and must not leak into PlayerController as FIRE.
     await page.focus('#start-button');
@@ -948,9 +978,64 @@ async function run() {
       }
     }
 
+    // --- phase 7: a real battle in a real wind ----------------------------
+    // A page reload is the cleanest way allowed to reach the menu again, and it
+    // proves the wind survives the whole boot path.
+    await page.goto(`${url}?test=1`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.__TANK_GAME__), null, { timeout: 15000 });
+    await page.waitForSelector('#start-button', { state: 'visible' });
+    await page.click('.wind-option[data-wind="medium"]');
+    await page.click('.mode-option[data-mode="practice"]');
+    await page.click('#start-button');
+    await page.waitForFunction(() => window.__game.state === 'player_move');
+
+    const windBattle = await page.evaluate(() => ({
+      wind: window.__TANK_GAME__.getWind(),
+      level: window.__game.windLevel,
+      value: document.querySelector('#wind-value').textContent,
+      flow: document.querySelector('#wind-value').dataset.flow,
+    }));
+    assert.equal(windBattle.level, 'medium');
+    assert.equal(windBattle.wind.speed, WIND.levels.medium.speed);
+    assert.notEqual(windBattle.wind.x, 0, 'The armed level is drawn into a direction at kick-off');
+    assert.match(windBattle.value, /^4\.8\s*[→←]$/u);
+    assert.equal(windBattle.flow, windBattle.wind.sign > 0 ? 'right' : 'left');
+
+    // Locked once the battle runs: the forecast would otherwise change under the shell.
+    assert.equal(
+      await page.evaluate(() => {
+        window.__TANK_GAME__.setWind('high');
+        return window.__TANK_GAME__.getWind().level;
+      }),
+      'medium',
+      'Wind is a pre-battle setting',
+    );
+
+    const windForecast = await page.evaluate(() => {
+      const api = window.__TANK_GAME__;
+      api.readyToFire();
+      for (const elevation of [52, 45, 60, 40, 35]) {
+        for (let power = 46; power <= 72; power += 2) {
+          const { prediction } = api.setControls({ elevation, power });
+          if (prediction?.impacts.length === 1 && prediction.impacts[0].type === 'terrain' && !prediction.outOfBounds) {
+            return { elevation, power, impacts: prediction.impacts };
+          }
+        }
+      }
+      return null;
+    });
+    assert.ok(windForecast, 'a wind shot reaches open ground');
+    await page.click('#fire-button');
+    await advanceUntil(page, (game) => game.lastVolley?.owner === game.player);
+    const windFired = await page.evaluate(() => window.__TANK_GAME__.getState());
+    assert.equal(windFired.stats.playerShots, 1);
+    assert.equal(windFired.wind.speed, WIND.levels.medium.speed);
+    const windKeys = (impacts) => impacts.map(({ type, point }) => JSON.stringify([type, point])).sort();
+    assert.deepEqual(windKeys(windFired.lastVolley.impacts), windKeys(windForecast.impacts), 'wind: preview/live parity');
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–F.',
+      'E2E smoke passed: menu, wind, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–F.',
     );
   } finally {
     await browser?.close().catch(() => {});

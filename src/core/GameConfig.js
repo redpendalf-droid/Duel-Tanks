@@ -88,6 +88,28 @@ export const MOVE = Object.freeze({
   edgeMargin: 7,
 });
 
+/**
+ * Optional wind, as in Pocket Tanks: a pre-battle setting that bends every
+ * shell sideways. `speed` is the number shown to the crews; it scales one
+ * uniform horizontal acceleration (`speed * accelerationScale` world units per
+ * second²) that the preview, the commander and the live shell all share, so a
+ * forecast never disagrees with the shot it predicted.
+ */
+export const WIND = Object.freeze({
+  defaultLevel: 'none',
+  order: Object.freeze(['none', 'low', 'medium', 'high']),
+  levels: Object.freeze({
+    none: Object.freeze({ id: 'none', title: 'ШТИЛЬ', short: '0', speed: 0 }),
+    low: Object.freeze({ id: 'low', title: 'СЛАБЫЙ', short: '2.4', speed: 2.4 }),
+    medium: Object.freeze({ id: 'medium', title: 'СРЕДНИЙ', short: '4.8', speed: 4.8 }),
+    high: Object.freeze({ id: 'high', title: 'СИЛЬНЫЙ', short: '7.4', speed: 7.4 }),
+  }),
+  /** World units per second² of drift for one displayed unit of wind speed. */
+  accelerationScale: 0.22,
+  /** Share of the drift that shows up as a crosswind on the Z axis. */
+  crosswindRatio: 0.22,
+});
+
 export const BALLISTICS = Object.freeze({
   fixedStep: 1 / 120,
   maxFlightTime: 18,

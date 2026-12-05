@@ -213,6 +213,67 @@
   opacity: 1;
 }
 
+.wind-switch {
+  margin-top: 14px;
+}
+
+.wind-switch__label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 6.5px;
+  letter-spacing: 0.22em;
+  color: var(--ink-faint);
+}
+
+.wind-switch__row {
+  display: flex;
+  gap: 6px;
+}
+
+.wind-option {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  padding: 6px 4px;
+  text-align: center;
+  color: inherit;
+  cursor: pointer;
+  background: linear-gradient(180deg, rgba(12, 27, 22, 0.6), rgba(6, 15, 12, 0.42));
+  border: 1px solid rgba(148, 190, 175, 0.14);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.wind-option b {
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--ink-dim);
+}
+
+.wind-option small {
+  font-size: 6px;
+  letter-spacing: 0.08em;
+  color: var(--ink-faint);
+}
+
+.wind-option:hover {
+  border-color: rgba(148, 190, 175, 0.32);
+}
+
+.wind-option:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--player) 70%, transparent);
+  outline-offset: 2px;
+}
+
+.wind-option.is-active {
+  background: linear-gradient(180deg, rgba(28, 66, 55, 0.72), rgba(9, 24, 19, 0.56));
+  border-color: color-mix(in srgb, var(--player) 55%, transparent);
+}
+
+.wind-option.is-active b {
+  color: var(--player);
+}
+
 .start-screen__actions {
   display: flex;
   align-items: stretch;
@@ -758,7 +819,7 @@
 
 .help-modal__panel {
   position: relative;
-  width: min(720px, 92vw);
+  width: min(880px, 94vw);
   max-height: 88vh;
   overflow-y: auto;
   padding: 25px 29px 22px;
@@ -896,7 +957,7 @@
 .help-weapons__head,
 .help-weapons__row {
   display: grid;
-  grid-template-columns: 52px minmax(84px, 0.9fr) minmax(0, 1.5fr) 38px;
+  grid-template-columns: 52px minmax(88px, 0.85fr) minmax(0, 1.05fr) minmax(0, 1.55fr) 38px;
   gap: 8px;
   align-items: center;
   padding: 6px 10px;
@@ -930,6 +991,14 @@
   font-size: 7px;
   letter-spacing: 0.05em;
   color: var(--ink-faint);
+}
+
+.help-weapons__counter {
+  font-size: 6.8px;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+  color: var(--ink-faint);
+  opacity: 0.78;
 }
 
 .help-weapons__damage {
@@ -1040,6 +1109,8 @@
   }
 
   .help-weapons__damage,
+  .help-weapons__counter,
+  .help-weapons__head span:nth-child(4),
   .help-weapons__head span:last-child {
     display: none;
   }

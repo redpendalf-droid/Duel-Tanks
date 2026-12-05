@@ -10,6 +10,7 @@ import {
   PREVIEW,
   TERRAIN,
   TURN,
+  WIND,
   WORLD,
 } from './GameConfig.js';
 import { clamp, mulberry32 } from './MathUtils.js';
@@ -101,6 +102,11 @@ export class Game {
       effects: this.world.effects,
       bus: this.bus,
     });
+    // Wind is a pre-battle setting with its own RNG stream, so changing it
+    // never perturbs the draft (both crews keep drinking from one hand stream).
+    this.windLevel = WIND.defaultLevel;
+    this.wind = this.calmWind();
+    this.windRng = mulberry32(0);
     this.ai = new AIController({
       shooter: this.enemy,
       target: this.player,
@@ -110,6 +116,7 @@ export class Game {
       hazards: this.hazards,
       difficulty: AI.matchDifficulty,
     });
+    this.ai.wind = this.wind;
 
     this.playerAim = {
       elevation: BALLISTICS.initialElevation,
@@ -169,6 +176,7 @@ export class Game {
         moveStep: (direction) => this.movePlayer(direction),
         readyToFire: () => this.finishMovePhase(),
         setMode: (modeId) => this.setMode(modeId),
+        setWind: (level) => this.setWindLevel(level),
         pickShop: (id) => this.pickShop(id),
         acceptShop: () => this.acceptShop(),
         toggleMute: (muted) => this.audio.setMuted(muted),
@@ -211,6 +219,7 @@ export class Game {
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
     this.syncMode();
+    this.syncWind();
     this.syncHud(true);
 
     this.frame = this.frame.bind(this);
@@ -285,6 +294,63 @@ export class Game {
     return this.handSeed;
   }
 
+  /** The wind shown before kick-off: strength is armed, direction is drawn later. */
+  calmWind() {
+    const level = WIND.levels[this.windLevel] ?? WIND.levels[WIND.defaultLevel];
+    return { level: this.windLevel, speed: level.speed, sign: 0, x: 0, z: 0 };
+  }
+
+  /**
+   * One draw from the wind stream: the level sets the strength, the roll sets
+   * the direction. Called at kick-off and between turns so the forecast, the
+   * commander and the live shell all share one vector.
+   */
+  rollWind() {
+    const level = WIND.levels[this.windLevel] ?? WIND.levels[WIND.defaultLevel];
+    if (!level.speed) return { level: this.windLevel, speed: 0, sign: 0, x: 0, z: 0 };
+    const sign = this.windRng() < 0.5 ? -1 : 1;
+    const cross = this.windRng() * 2 - 1;
+    const accel = level.speed * WIND.accelerationScale;
+    return {
+      level: this.windLevel,
+      speed: level.speed,
+      sign,
+      x: sign * accel,
+      z: cross * accel * WIND.crosswindRatio,
+    };
+  }
+
+  /** Re-rolls the wind for the turn that is about to open. */
+  refreshWind({ announce = false } = {}) {
+    this.wind = this.rollWind();
+    this.ai.wind = this.wind;
+    this.syncWind();
+    if (announce && this.wind.speed > 0) {
+      const arrow = this.wind.sign > 0 ? '→' : '←';
+      this.hud.log(`ВЕТЕР: ${this.wind.speed.toFixed(1)} М/С ${arrow}`, 'neutral');
+    }
+    this.predictionDirty = true;
+    return this.wind;
+  }
+
+  /**
+   * Arms the wind. It is a pre-battle setting like the victory model, so it can
+   * only be changed while the menu or the result screen is up.
+   */
+  setWindLevel(level) {
+    if (!WIND.levels[level] || this.windLevel === level) return;
+    if (this.state !== 'menu' && this.state !== 'game_over') return;
+    this.windLevel = level;
+    this.wind = this.calmWind();
+    this.ai.wind = this.wind;
+    this.audio.playUi();
+    this.syncWind();
+  }
+
+  syncWind() {
+    this.hud.setWind(this.wind);
+  }
+
   installHands(player, enemy) {
     this.playerHand = player.ids;
     this.enemyHand = enemy.ids;
@@ -342,6 +408,10 @@ export class Game {
     this.activeSide = 'player';
     this.outcome = null;
     this.reseedHands();
+    // A separate stream: the draft must stay identical for a given seed even
+    // when the armed wind level changes.
+    this.windRng = mulberry32((this.handSeed ^ 0x2f6b1a3d) >>> 0);
+    this.refreshWind();
     this.draft = null;
     this.enemyPlan = null;
     this.player.beginTurnMove(this.moveBudget());
@@ -666,6 +736,8 @@ export class Game {
       speed,
       power: aim.power,
       gravity: WORLD.gravity,
+      // Preview, commander and live shell read the same wind vector.
+      wind: this.wind,
       ammo,
     };
     const prediction = simulateShot({
@@ -1074,6 +1146,7 @@ export class Game {
       return;
     }
     this.turn += 1;
+    this.refreshWind({ announce: true });
     if (this.activeSide === 'player' && !getMode(this.mode).training) {
       this.startEnemyTurn();
     } else {
@@ -1401,6 +1474,15 @@ export class Game {
   syncHud(force = false) {
     this.hud.syncTank(this.player, 'player');
     this.hud.syncTank(this.enemy, 'enemy');
+    // The field reports itself: which crew is standing in fire and how many
+    // walls are still up. Both are board facts, not one-off messages.
+    this.hud.setFieldState({
+      burning: {
+        player: this.hazards.zonesNear(this.player.getDamageCenter()).length > 0,
+        enemy: this.hazards.zonesNear(this.enemy.getDamageCenter()).length > 0,
+      },
+      walls: this.world.terrain.volume?.walls.length ?? 0,
+    });
     this.hud.setFireAction?.(this.player, this.state);
     this.hud.setVolley(this.volleyIndex, { limit: getMode(this.mode).volleys });
     if (force) {
@@ -1581,6 +1663,8 @@ export class Game {
         : null,
       stats: { ...this.stats },
       hazards: this.hazards.state(),
+      wind: { ...this.wind },
+      windLevel: this.windLevel,
       handSeed: this.handSeed,
       hand: [...this.playerHand],
       enemyHand: [...this.enemyHand],
