@@ -152,7 +152,7 @@ HUD собран в три слоя: игровое поле (`z-index` 0), ин
 ## Тестирование
 
 ```bash
-pnpm test        # unit: 138 тестов (ballistics, combat, hazards, terrain, movement, battle rules, ammo, AI, HUD, core)
+pnpm test        # unit: 140 тестов (ballistics, combat, hazards, terrain, movement, battle rules, ammo, AI, HUD, core)
 pnpm build       # production-сборка
 ```
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BALLISTICS, WORLD } from '../../src/core/GameConfig.js';
-import { getAmmo, getStageAmmo, powerToSpeed } from '../../src/gameplay/AmmoCatalog.js';
+import { BALLISTICS, PREVIEW, WORLD } from '../../src/core/GameConfig.js';
+import { AMMO_ORDER, getAmmo, getStageAmmo, powerToSpeed } from '../../src/gameplay/AmmoCatalog.js';
 import {
   advanceProjectile,
   createProjectileState,
@@ -414,5 +414,54 @@ describe('jumpjets impulses', () => {
       ownerTank: outside.shooter,
     });
     expect(none.impulses).toHaveLength(0);
+  });
+});
+/** Levels of a tree: `stages` when declared, otherwise one flat bomblet level. */
+function treeLevels(ammo) {
+  if (ammo.stages?.length) return ammo.stages.map((stage) => stage.count);
+  return ammo.bombletCount ? [ammo.bombletCount] : [];
+}
+
+describe('preview pools', () => {
+  it('has room for the widest tree the catalogue can declare', () => {
+    let widest = 1;
+    for (const id of AMMO_ORDER) {
+      let paths = 1;
+      let cumulative = 1;
+      for (const count of treeLevels(getAmmo(id))) {
+        cumulative *= count;
+        paths += cumulative;
+      }
+      widest = Math.max(widest, paths);
+    }
+    // A silently truncated branch is a lie in the aiming overlay.
+    expect(widest).toBeGreaterThan(1);
+    expect(PREVIEW.pathPool).toBeGreaterThanOrEqual(widest);
+    expect(PREVIEW.markerPool).toBeGreaterThanOrEqual(widest);
+    expect(PREVIEW.decimateStep).toBeGreaterThanOrEqual(1);
+  });
+
+  it('draws the real tree of every splitting round without dropping a branch', () => {
+    for (const id of ['cluster', 'shrapnel']) {
+      const ammo = getAmmo(id);
+      const battle = createBattle();
+      let widestTree = 0;
+      for (const elevation of [20, 40, 60, 70]) {
+        for (let power = 40; power <= 95; power += 5) {
+          const preview = simulateShot({
+            shot: makeShot(battle, ammo, elevation, power),
+            context: contextOf(battle),
+            ignoreTankId: battle.shooter.id,
+            targetPoint: battle.target.getDamageCenter(),
+          });
+          // No candidate may ask the overlay for a line or a marker it cannot
+          // draw: a dropped branch is a lie about where the round is going.
+          expect(preview.bombletPaths.length + 1).toBeLessThanOrEqual(PREVIEW.pathPool);
+          expect(preview.impacts.length).toBeLessThanOrEqual(PREVIEW.markerPool);
+          widestTree = Math.max(widestTree, preview.bombletPaths.length + 1);
+        }
+      }
+      expect(widestTree).toBeGreaterThan(1);
+    }
   });
 });
