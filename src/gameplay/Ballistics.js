@@ -37,6 +37,26 @@ function scaled(vector, factor) {
   return { x: vector.x * factor, y: vector.y * factor, z: vector.z * factor };
 }
 
+function cross(a, b) {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+/** Rodrigues rotation: rotate `vector` around a unit `axis` by `angle`. */
+function rotateAboutAxis(vector, axis, angle) {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const axial = axis.x * vector.x + axis.y * vector.y + axis.z * vector.z;
+  return {
+    x: vector.x * cos + (axis.y * vector.z - axis.z * vector.y) * sin + axis.x * axial * (1 - cos),
+    y: vector.y * cos + (axis.z * vector.x - axis.x * vector.z) * sin + axis.y * axial * (1 - cos),
+    z: vector.z * cos + (axis.x * vector.y - axis.y * vector.x) * sin + axis.z * axial * (1 - cos),
+  };
+}
+
 export function directionFromAngles(elevationDegrees, azimuthDegrees, facingSign = 1) {
   const elevation = (elevationDegrees * Math.PI) / 180;
   const azimuth = (azimuthDegrees * Math.PI) / 180;
@@ -68,6 +88,7 @@ export function createProjectileState({ position, direction, speed, gravity = WO
     rollLeft: ammo?.roll?.distance ?? 0,
     rollSteps: 0,
     digLeft: ammo?.dig?.depth ?? 0,
+    homingLeft: ammo?.homing ? ammo.homing.duration ?? 3 : 0,
     underground: false,
   };
 }
@@ -444,6 +465,12 @@ export function advanceProjectile(state, dt, runtime = {}) {
   if (state.phase === PHASE.ROLLING) return stepRollingPhase(state, dt, runtime);
   if (state.phase === PHASE.DIGGING) return stepDiggingPhase(state, dt, runtime);
 
+  if (behavior === 'homing' && targetPoint && state.homingLeft > 0) {
+    const homing = ammo.homing ?? {};
+    if (state.time >= (homing.startDelay ?? 0)) stepHomingProjectile(state, dt, targetPoint, homing);
+    state.homingLeft = Math.max(0, state.homingLeft - dt);
+  }
+
   stepProjectile(state, dt);
 
   const collision = findCollision(state, context, ignoreTankId);
@@ -462,6 +489,56 @@ export function advanceProjectile(state, dt, runtime = {}) {
   return { type: 'impact', collision };
 }
 
+/**
+ * Steers a homing shell: the heading turns towards the target by at most
+ * `turnRate` radians per second, the speed is preserved. Target acquisition is
+ * a pure function of the state and the target point, so the preview and the
+ * live shell follow the same curve.
+ */
+export function stepHomingProjectile(state, dt, targetPoint, homing = {}) {
+  const speed = Math.hypot(state.velocity.x, state.velocity.y, state.velocity.z);
+  if (speed < (homing.minSpeed ?? 0) || !targetPoint) return false;
+  const toTarget = {
+    x: targetPoint.x - state.position.x,
+    y: targetPoint.y - state.position.y,
+    z: targetPoint.z - state.position.z,
+  };
+  const distance = Math.hypot(toTarget.x, toTarget.y, toTarget.z);
+  if (distance < 0.65 || distance > (homing.captureRadius ?? 40)) return false;
+
+  // Gravity keeps bending the arc after the lock, so the shell aims above the
+  // hull: the lead shrinks as the target gets closer and the dive steepens.
+  const lead = Math.min((homing.aimLift ?? 0.3) * distance, homing.maxLead ?? 14);
+  const aimPoint = { x: toTarget.x, y: toTarget.y + lead, z: toTarget.z };
+  const aimDistance = Math.hypot(aimPoint.x, aimPoint.y, aimPoint.z) || 1;
+
+  const current = normalizeVector(state.velocity);
+  const desired = scaled(aimPoint, 1 / aimDistance);
+  const cosAngle = clamp(dot(current, desired), -1, 1);
+  const angle = Math.acos(cosAngle);
+  if (angle < 1e-4) return false;
+
+  let axis = cross(current, desired);
+  const axisLength = Math.hypot(axis.x, axis.y, axis.z);
+  if (axisLength < 1e-6) {
+    // Exactly head-on or exactly behind: break the tie with a stable axis.
+    const fallback = Math.abs(current.y) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+    axis = cross(current, fallback);
+    const fallbackLength = Math.hypot(axis.x, axis.y, axis.z) || 1;
+    axis = scaled(axis, 1 / fallbackLength);
+  } else {
+    axis = scaled(axis, 1 / axisLength);
+  }
+
+  const turned = rotateAboutAxis(current, axis, Math.min(angle, turnRateSafe(homing)) * dt);
+  state.velocity = scaled(turned, speed);
+  return true;
+}
+
+function turnRateSafe(homing) {
+  return homing.turnRate ?? 1.6;
+}
+
 export function shouldSplitCluster(state, ammo, hasSplit = false) {
   return (
     ammo?.fuse === 'apex' &&
@@ -471,39 +548,82 @@ export function shouldSplitCluster(state, ammo, hasSplit = false) {
   );
 }
 
-export function createBombletVelocities(baseVelocity, count = 5) {
+/**
+ * The split tree of a shell, declared entirely in the catalog: stage 0 is the
+ * shell itself, stage 1 its first generation of fragments, and so on. A plain
+ * cluster simply declares `fuse: 'apex'` plus a bomblet count.
+ */
+export function stageList(ammo) {
+  if (!ammo) return [];
+  if (Array.isArray(ammo.stages) && ammo.stages.length > 0) return ammo.stages;
+  if (ammo.fuse === 'apex') return [{ count: ammo.bombletCount ?? 5 }];
+  return [];
+}
+
+export function shouldSplitStage(state, ammo, stageIndex) {
+  const stage = stageList(ammo)[stageIndex];
+  if (!stage || !state) return false;
+  if (state.velocity.y > 0) return false;
+  return state.time >= (stage.armTime ?? 0.2);
+}
+
+export function createStageVelocities(baseVelocity, stage = {}) {
+  const count = stage.count ?? 5;
+  const spread = stage.spread ?? 2.65;
+  const lift = stage.lift ?? 1.7;
+  const fan = stage.fan ?? 2.1;
+  const drift = stage.drift ?? 1.25;
+  const rise = stage.rise ?? 0.25;
   const center = (count - 1) / 2;
   const result = [];
   for (let i = 0; i < count; i += 1) {
     const offset = i - center;
     result.push({
-      x: baseVelocity.x + offset * 2.65,
-      y: Math.max(1.4, baseVelocity.y * 0.12) + 1.7 + Math.abs(offset) * 0.25,
-      z: baseVelocity.z + Math.sin(i * 2.1) * 1.25,
+      x: baseVelocity.x + offset * spread,
+      y: Math.max(1.4, baseVelocity.y * 0.12) + lift + Math.abs(offset) * rise,
+      z: baseVelocity.z + Math.sin(i * fan) * drift,
     });
   }
   return result;
 }
 
-export function createBombletStates(splitState, baseVelocity, count = 5) {
-  return createBombletVelocities(baseVelocity, count).map((velocity) => ({
+function childState(parent, velocity, stageIndex) {
+  return {
     position: {
-      x: splitState.position.x,
-      y: splitState.position.y + 0.15,
-      z: splitState.position.z,
+      x: parent.position.x,
+      y: parent.position.y + 0.15,
+      z: parent.position.z,
     },
-    previous: { ...splitState.position },
+    previous: { ...parent.position },
     velocity: { ...velocity },
-    gravity: splitState.gravity,
+    gravity: parent.gravity,
     time: 0,
     stepCount: 0,
     phase: PHASE.BALLISTIC,
-    bounceLeft: splitState.bounceLeft ?? 0,
+    bounceLeft: parent.bounceLeft ?? 0,
     rollLeft: 0,
     rollSteps: 0,
     digLeft: 0,
+    homingLeft: 0,
     underground: false,
-  }));
+    stage: stageIndex,
+  };
+}
+
+export function createStageStates(splitState, stage, parentStageIndex = 0) {
+  return createStageVelocities(splitState.velocity, stage).map((velocity) =>
+    childState(splitState, velocity, parentStageIndex + 1),
+  );
+}
+
+export function createBombletVelocities(baseVelocity, count = 5) {
+  return createStageVelocities(baseVelocity, { count });
+}
+
+export function createBombletStates(splitState, baseVelocity, count = 5) {
+  return createBombletVelocities(baseVelocity, count).map((velocity) =>
+    childState(splitState, velocity, 1),
+  );
 }
 
 /**
@@ -650,60 +770,79 @@ export function simulateShot({
     return result;
   }
 
-  // Staged shell (apex fuse): fly until apex or first collision.
-  const run = runProjectilePhases(state, context, {
+  // Staged shell: the shell bursts into its first generation of fragments and
+  // every fragment may burst again, so the whole tree is walked breadth-first.
+  const stages = stageList(ammo);
+  const root = runProjectilePhases(state, context, {
     ammo,
     ignoreTankId,
     maxTime,
     collect,
     sampleEvery,
     targetPoint,
-    splitWhen: (current) => shouldSplitCluster(current, ammo, false),
+    splitWhen: (current) => shouldSplitStage(current, ammo, 0),
   });
-  result.trajectory = run.trajectory;
-  result.segments = run.segments;
-  result.duration = run.duration;
-  result.splitPoint = run.splitPoint;
-  if (run.splitPoint) result.splitVelocity = { ...state.velocity };
+  result.trajectory = root.trajectory;
+  result.segments = root.segments;
+  result.duration = root.duration;
+  result.splitPoint = root.splitPoint;
+  if (root.splitPoint) result.splitVelocity = { ...state.velocity };
 
-  if (run.collision) {
-    if (run.collision.type === 'out') {
+  if (root.collision) {
+    if (root.collision.type === 'out') {
       result.outOfBounds = true;
     } else {
-      result.impacts.push({ ...impactFromCollision(run.collision), dud: true });
+      result.impacts.push({ ...impactFromCollision(root.collision), dud: true });
     }
     return result;
   }
 
-  if (!run.splitPoint) {
+  if (!root.splitPoint) {
     result.outOfBounds = true;
     return result;
   }
 
-  const bombletStates = createBombletStates(state, state.velocity, ammo.bombletCount ?? 5);
   let longest = state.time;
-  for (const bombletState of bombletStates) {
-    const bomblet = runProjectilePhases(bombletState, context, {
-      ammo,
-      ignoreTankId,
-      maxTime: maxTime - state.time + 0.5,
-      collect,
-      sampleEvery,
-      targetPoint,
-    });
-    longest = Math.max(longest, state.time + bomblet.duration);
-    if (collect) {
-      bomblet.trajectory.unshift({ ...run.splitPoint });
-      bomblet.trajectory[0].y += 0.15;
-    }
-    const impact = bomblet.collision ? impactFromCollision(bomblet.collision) : null;
-    result.bombletPaths.push({
-      trajectory: bomblet.trajectory,
-      segments: bomblet.segments,
-      impact,
-    });
-    if (impact && impact.type !== 'out') {
-      result.impacts.push(impact);
+  const generation = [{ state, stageIndex: 0, splitPoint: root.splitPoint }];
+  for (let index = 0; index < generation.length; index += 1) {
+    const parent = generation[index];
+    const stage = stages[parent.stageIndex];
+    if (!stage) continue;
+    const children = createStageStates(parent.state, stage, parent.stageIndex);
+    for (const child of children) {
+      const run = runProjectilePhases(child, context, {
+        ammo,
+        ignoreTankId,
+        maxTime: maxTime - parent.state.time + 0.5,
+        collect,
+        sampleEvery,
+        targetPoint,
+        splitWhen: (current) => shouldSplitStage(current, ammo, parent.stageIndex + 1),
+      });
+      longest = Math.max(longest, parent.state.time + run.duration);
+      if (collect) {
+        run.trajectory.unshift({ ...parent.splitPoint });
+        run.trajectory[0].y += 0.15;
+      }
+      const impact = run.collision ? impactFromCollision(run.collision) : null;
+      if (impact) impact.stage = parent.stageIndex + 1;
+      result.bombletPaths.push({
+        trajectory: run.trajectory,
+        segments: run.segments,
+        impact,
+        stage: parent.stageIndex + 1,
+        splitPoint: run.splitPoint ?? null,
+      });
+      if (impact && impact.type !== 'out') {
+        result.impacts.push(impact);
+      }
+      if (run.splitPoint) {
+        generation.push({
+          state: child,
+          stageIndex: parent.stageIndex + 1,
+          splitPoint: run.splitPoint,
+        });
+      }
     }
   }
   result.duration = longest;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PALETTE, WORLD } from '../core/GameConfig.js';
+import { PALETTE, TERRAIN, WORLD } from '../core/GameConfig.js';
 import {
   clamp,
   fbm2D,
@@ -16,6 +16,8 @@ const COLOR = {
   rock: new THREE.Color(PALETTE.rock),
   scorch: new THREE.Color(PALETTE.scorch),
   ash: new THREE.Color(0x3a3025),
+  // Freshly dumped earth from a builder shell: packed, pale and ungrassed.
+  built: new THREE.Color(0xa8895a),
 };
 
 const TANK_PLATFORM_HEIGHT = 8.1;
@@ -42,10 +44,13 @@ export class Terrain {
     this.baseHeights = new Float32Array(this.verticesX * this.verticesZ);
     this.heights = new Float32Array(this.verticesX * this.verticesZ);
     this.scorch = new Float32Array(this.verticesX * this.verticesZ);
+    // 0..1 mask of terrain that was raised by a builder, not generated.
+    this.built = new Float32Array(this.verticesX * this.verticesZ);
     this.positionAttribute = null;
     this.colorAttribute = null;
     this.normalAttribute = null;
     this.craterCount = 0;
+    this.moundCount = 0;
     // Bumped on every deformation. Consumers that cache height/analytic
     // queries (AI shot scoring, preview rebuilds) key their cache on it.
     this.revision = 0;
@@ -439,6 +444,12 @@ export class Terrain {
         temp.multiplyScalar(0.9 + patch * 0.15 - cavity);
         temp.multiplyScalar(0.92 + (this.smallNoise(x * 0.32, z * 0.32) * 0.5 + 0.5) * 0.14);
 
+        const packed = this.built[index];
+        if (packed > 0.001) {
+          rockTemp.copy(COLOR.built).lerp(rock, patch * 0.35);
+          temp.lerp(rockTemp, clamp(packed, 0, 1) * 0.92);
+        }
+
         const burn = this.scorch[index];
         if (burn > 0.001) {
           const burnColor = scorch.clone().lerp(ash, patch * 0.5);
@@ -496,7 +507,7 @@ export class Terrain {
         if (distance < safeRadius) {
           const falloff = Math.pow(1 - distance / safeRadius, 1.45);
           const rim = Math.exp(-Math.pow((distance - safeRadius * 0.92) / (safeRadius * 0.22), 2)) * depth * 0.16;
-          this.heights[index] = Math.max(-2.2, this.heights[index] - depth * falloff + rim);
+          this.heights[index] = Math.max(TERRAIN.floor, this.heights[index] - depth * falloff + rim);
         } else if (distance < safeRadius * 1.35) {
           const rim = Math.exp(-Math.pow((distance - safeRadius * 0.98) / (safeRadius * 0.18), 2)) * depth * 0.18;
           this.heights[index] += rim;
@@ -518,9 +529,73 @@ export class Terrain {
   reset() {
     this.heights.set(this.baseHeights);
     this.scorch.fill(0);
+    this.built.fill(0);
     this.craterCount = 0;
+    this.moundCount = 0;
     this.revision += 1;
     this.updateGeometry();
+  }
+
+  /**
+   * Raises a mound of packed earth: the mirror image of carveCrater, with the
+   * same index window and falloff. A mound only ever touches `heights`, never
+   * `baseHeights`, so a fresh battle starts on the pristine heightfield, and it
+   * bumps `moundCount` instead of `craterCount` (craters are counted by the
+   * stats panel and by the e2e checks).
+   */
+  addMound(point, radius, height, { material = 1 } = {}) {
+    const safeRadius = Math.max(0.8, radius);
+    const skirtRadius = safeRadius * 1.45;
+    const minX = point.x - skirtRadius;
+    const maxX = point.x + skirtRadius;
+    const minZ = point.z - skirtRadius;
+    const maxZ = point.z + skirtRadius;
+
+    const ixStart = clamp(Math.floor((minX - WORLD.minX) / this.cellX), 0, this.verticesX - 1);
+    const ixEnd = clamp(Math.ceil((maxX - WORLD.minX) / this.cellX), 0, this.verticesX - 1);
+    const izStart = clamp(Math.floor((minZ - WORLD.minZ) / this.cellZ), 0, this.verticesZ - 1);
+    const izEnd = clamp(Math.ceil((maxZ - WORLD.minZ) / this.cellZ), 0, this.verticesZ - 1);
+
+    let raised = 0;
+    for (let iz = izStart; iz <= izEnd; iz += 1) {
+      for (let ix = ixStart; ix <= ixEnd; ix += 1) {
+        const index = this.getVertexIndex(ix, iz);
+        const x = WORLD.minX + ix * this.cellX;
+        const z = WORLD.minZ + iz * this.cellZ;
+        const distance = Math.hypot(x - point.x, z - point.z);
+        const before = this.heights[index];
+
+        if (distance < safeRadius) {
+          // A broad top with a domed crown: the mesh has a single layer, so a
+          // wall must read as a steep slope rather than a spike.
+          const falloff = Math.pow(1 - distance / safeRadius, 0.85);
+          const crown = Math.cos((distance / safeRadius) * Math.PI) * 0.12 + 0.88;
+          this.heights[index] = Math.min(
+            TERRAIN.ceiling,
+            this.heights[index] + height * falloff * crown,
+          );
+          this.built[index] = Math.max(this.built[index], clamp(falloff * 1.4, 0, 1) * material);
+        } else {
+          const tail = Math.pow(1 - (distance - safeRadius) / (skirtRadius - safeRadius), 1.6);
+          this.heights[index] = Math.min(TERRAIN.ceiling, this.heights[index] + height * tail * 0.32);
+          this.built[index] = Math.max(this.built[index], tail * 0.5 * material);
+        }
+
+        if (this.heights[index] !== before) raised += 1;
+      }
+    }
+
+    this.moundCount += 1;
+    this.revision += 1;
+    this.updateGeometry();
+    return {
+      x: point.x,
+      y: this.heightAt(point.x, point.z),
+      z: point.z,
+      radius: safeRadius,
+      height,
+      raised,
+    };
   }
 
   dispose() {

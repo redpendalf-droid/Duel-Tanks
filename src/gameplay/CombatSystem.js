@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COMBAT, WORLD } from '../core/GameConfig.js';
 import { clamp } from '../core/MathUtils.js';
+import { getStageAmmo } from './AmmoCatalog.js';
 import { isPointInBounds } from './Ballistics.js';
 
 const _damageCenter = new THREE.Vector3();
@@ -71,11 +72,13 @@ export class CombatSystem {
       // A cluster dud is a real, non-exploding impact. It must never contribute
       // to the HUD damage forecast or the AI's target score.
       if (!impact || impact.dud || impact.type === 'out' || impact.type === 'expired') continue;
+      // Fragments of a staged shell hit with their own declared strength.
+      const impactAmmo = getStageAmmo(ammo, impact.stage ?? 0);
       const point = new THREE.Vector3(impact.point.x, impact.point.y, impact.point.z);
       const direct = impact.type === 'tank' && impact.tankId === targetTank.id;
       total += this.estimateDamage({
         position: point,
-        ammo,
+        ammo: impactAmmo,
         ignoreLineOfSight: !this.blastUnitsAreAboveGround(impact),
         targetTank,
         direct,
@@ -102,18 +105,34 @@ export class CombatSystem {
     const radius = ammo.blastRadius;
     const normal = impactType === 'terrain' ? this.terrain.normalAt(blastPoint.x, blastPoint.z) : null;
 
+    // A shell edits the heightfield according to its own catalog entry:
+    // `crater` digs, `raise` piles earth up, `none` leaves the ground alone.
+    const terrainMode = ammo.terrain?.mode ?? 'crater';
     let crater = false;
-    if (isPointInBounds(blastPoint, 1.2)) {
-      this.terrain.carveCrater(
-        blastPoint,
-        ammo.craterRadius * craterStrength,
-        ammo.craterDepth * craterStrength,
-      );
-      crater = true;
-      this.bus.emit('terrain:crater', {
-        position: blastPoint.clone(),
-        radius: ammo.craterRadius * craterStrength,
-      });
+    if (isPointInBounds(blastPoint, 1.2) && terrainMode !== 'none') {
+      if (terrainMode === 'raise') {
+        const moundRadius = ammo.craterRadius * (ammo.terrain.radiusScale ?? 1.3) * craterStrength;
+        const moundHeight = ammo.terrain.height * craterStrength;
+        const mound = this.terrain.addMound(blastPoint, moundRadius, moundHeight);
+        crater = true;
+        this.bus.emit('terrain:raised', {
+          position: blastPoint.clone(),
+          radius: mound.radius,
+          height: moundHeight,
+          ammo,
+        });
+      } else {
+        this.terrain.carveCrater(
+          blastPoint,
+          ammo.craterRadius * craterStrength,
+          ammo.craterDepth * craterStrength,
+        );
+        crater = true;
+        this.bus.emit('terrain:crater', {
+          position: blastPoint.clone(),
+          radius: ammo.craterRadius * craterStrength,
+        });
+      }
     }
 
     const destroyedProps = this.scenery?.onExplosion(blastPoint, ammo.craterRadius * 1.55) ?? 0;
@@ -156,34 +175,44 @@ export class CombatSystem {
       damage = Math.round(damage);
       if (damage < COMBAT.minDamage) continue;
 
-      const wasAlive = tank.alive;
-      const applied = tank.damage(damage);
-      if (!applied) continue;
-
-      const hit = {
+      const hit = this.applyHit({
         tank,
-        amount: applied,
+        ammo,
+        amount: damage,
         direct,
         blocked,
-        self: tank === ownerTank,
+        ownerTank,
+        point: _damageCenter,
+        impactPoint: blastPoint,
         distance,
-      };
-      summary.totalDamage += applied;
-      summary.hits.push(hit);
-      this.bus.emit('tank:damaged', {
-        ...hit,
-        point: _damageCenter.clone(),
-        source: ammo.id,
-        impactPoint: blastPoint.clone(),
       });
+      if (!hit) continue;
+      summary.totalDamage += hit.amount;
+      summary.hits.push(hit);
+      if (hit.destroyed) summary.destroyed.push(tank);
+    }
 
-      if (wasAlive && !tank.alive) {
-        summary.destroyed.push(tank);
-        this.detonateTankWreck(tank);
-        this.bus.emit('tank:destroyed', {
+    // Impulse payloads are collected here but applied by Game at the end of the
+    // volley: a tank that moves while submunitions are still flying would
+    // invalidate the hit boxes the live and predicted simulations agree on.
+    summary.impulses = [];
+    if (ammo.impulse) {
+      const impulseRadius = ammo.impulse.radius ?? radius;
+      for (const tank of this.tanks) {
+        if (!tank?.alive) continue;
+        const distance = tank.getDamageCenter().distanceTo(blastPoint);
+        if (distance > impulseRadius) continue;
+        const falloff = clamp(1 - distance / impulseRadius, 0, 1);
+        const dx = tank.x - blastPoint.x;
+        const dz = tank.z - blastPoint.z;
+        const length = Math.hypot(dx, dz) || 1;
+        summary.impulses.push({
           tank,
-          killer: ownerTank,
-          ammo,
+          horizontal: (ammo.impulse.horizontal ?? 8) * falloff,
+          vertical: (ammo.impulse.vertical ?? 12) * falloff,
+          directionX: dx / length,
+          directionZ: dz / length,
+          distance,
         });
       }
     }
@@ -199,6 +228,55 @@ export class CombatSystem {
     }
 
     return summary;
+  }
+
+/**
+   * Applies damage to one tank and publishes the matching events. Every damage
+   * source goes through here - shell blasts, burning zones and anything added
+   * later - so armour rules, death handling and HUD feedback stay in one place.
+   */
+  applyHit({
+    tank,
+    ammo = null,
+    amount = 0,
+    direct = false,
+    blocked = false,
+    ownerTank = null,
+    point = null,
+    impactPoint = null,
+    distance = null,
+    source = null,
+  }) {
+    if (!tank?.alive) return null;
+    const rounded = Math.round(amount);
+    if (rounded < COMBAT.minDamage) return null;
+    const wasAlive = tank.alive;
+    const applied = tank.damage(rounded);
+    if (!applied) return null;
+    const hit = {
+      tank,
+      amount: applied,
+      direct,
+      blocked,
+      self: tank === ownerTank,
+      distance: distance ?? (point ? tank.getDamageCenter().distanceTo(point) : 0),
+      destroyed: wasAlive && !tank.alive,
+    };
+    this.bus.emit('tank:damaged', {
+      ...hit,
+      point: tank.getDamageCenter().clone(),
+      source: source ?? ammo?.id ?? 'damage',
+      impactPoint: (impactPoint ?? point ?? tank.getDamageCenter()).clone(),
+    });
+    if (hit.destroyed) {
+      this.detonateTankWreck(tank);
+      this.bus.emit('tank:destroyed', {
+        tank,
+        killer: ownerTank,
+        ammo,
+      });
+    }
+    return hit;
   }
 
   detonateTankWreck(tank) {

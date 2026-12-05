@@ -135,6 +135,10 @@ export class HUD {
 
         <div class="combat-log" id="combat-log" aria-live="polite">
           <div class="combat-log__title"><span>КАНАЛ СВЯЗИ</span><i></i></div>
+          <div class="hazard-strip" id="hazard-strip" hidden>
+            <span class="hazard-strip__label">ГОРЯЩИЕ ЗОНЫ</span>
+            <ul class="hazard-strip__list" id="hazard-list"></ul>
+          </div>
           <ol class="combat-log__list" id="log-list"></ol>
         </div>
 
@@ -398,6 +402,8 @@ export class HUD {
     this.turnRibbon = this.q('#turn-ribbon');
     this.banner = this.q('#banner');
     this.logList = this.q('#log-list');
+    this.hazardStrip = this.q('#hazard-strip');
+    this.hazardList = this.q('#hazard-list');
     this.damageLayer = this.q('#damage-layer');
     this.targetMarker = this.q('#target-marker');
     this.cards = {
@@ -900,6 +906,26 @@ export class HUD {
     window.setTimeout(() => item.classList.add('is-fading'), 6000);
   }
 
+/**
+   * Persistent hazards are a battle state, not a one-off message: the strip
+   * lists every burning zone with its remaining life and its bite per turn.
+   */
+  setHazards(zones = []) {
+    if (zones.length === 0) {
+      this.hazardStrip.hidden = true;
+      this.hazardList.innerHTML = '';
+      return;
+    }
+    this.hazardStrip.hidden = false;
+    this.hazardList.innerHTML = zones
+      .map((zone) => {
+        const ammo = getAmmo(zone.ammo);
+        const turns = zone.turnsLeft === 1 ? '1 ХОД' : `${zone.turnsLeft} ХОДА`;
+        return `<li><b>${ammo?.name ?? zone.ammo}</b><span>${turns}</span><em>−${zone.damagePerTurn}/ХОД</em></li>`;
+      })
+      .join('');
+  }
+
   flash(tone = 'hit') {
     const flash = this.q('#screen-flash');
     flash.dataset.tone = tone;
@@ -1012,6 +1038,7 @@ export class HUD {
     this.setScores();
     this.hud.classList.remove('is-free-view');
     this.logList.innerHTML = '';
+    this.setHazards([]);
     this.damageLayer.innerHTML = '';
     this.q('#screen-flash').classList.remove('is-active');
     this.root.querySelectorAll('.tank-card').forEach((card) => {

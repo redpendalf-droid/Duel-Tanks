@@ -60,6 +60,7 @@ export class AIController {
         ignoreTankId: shooter.id,
         collect: true,
         sampleEvery: 6,
+        targetPoint: targetCenter,
       });
       if (!prediction.impacts.length) {
         return null;

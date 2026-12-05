@@ -3,10 +3,12 @@ import { BALLISTICS, WORLD } from '../core/GameConfig.js';
 import {
   PHASE,
   advanceProjectile,
-  createBombletStates,
   createProjectileState,
-  shouldSplitCluster,
+  createStageStates,
+  shouldSplitStage,
+  stageList,
 } from '../gameplay/Ballistics.js';
+import { getStageAmmo } from '../gameplay/AmmoCatalog.js';
 import { createRadialGlowTexture } from './TextureFactory.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -69,6 +71,7 @@ class Projectile {
     ownerTank,
     isBomblet = false,
     prediction = null,
+    targetPoint = null,
   }) {
     this.system = system;
     this.volley = volley;
@@ -78,8 +81,11 @@ class Projectile {
     this.isBomblet = isBomblet;
     this.prediction = prediction;
     this.active = true;
-    // A bomblet is already a fragment: it must never split again.
-    this.hasSplit = isBomblet;
+    // Which generation of the split tree this projectile belongs to.
+    this.stage = state.stage ?? 0;
+    // Fragments hit with their own declared strength and colour.
+    this.effectiveAmmo = getStageAmmo(ammo, this.stage);
+    this.targetPoint = targetPoint;
     this.accumulator = 0;
     this.trailDistance = 0;
     this.lastTrailPosition = new THREE.Vector3(state.position.x, state.position.y, state.position.z);
@@ -222,6 +228,7 @@ class Projectile {
         context: this.system.collisionContext,
         ammo: this.ammo,
         ignoreTankId: this.ownerTank.id,
+        targetPoint: this.targetPoint,
       });
 
       if (event) {
@@ -239,7 +246,7 @@ class Projectile {
         return;
       }
 
-      if (shouldSplitCluster(this.state, this.ammo, this.hasSplit)) {
+      if (shouldSplitStage(this.state, this.ammo, this.stage)) {
         this.split();
         return;
       }
@@ -287,13 +294,14 @@ class Projectile {
 
   split() {
     if (!this.active) return;
-    this.hasSplit = true;
     this.active = false;
     _position.set(this.state.position.x, this.state.position.y, this.state.position.z);
-    this.system.effects.airburst({ position: _position.clone(), color: this.ammo.trailColor });
+    const color = getStageAmmo(this.ammo, this.stage + 1).trailColor;
+    this.system.effects.airburst({ position: _position.clone(), color });
     this.system.removeVisual(this.visual);
 
-    const states = createBombletStates(this.state, this.state.velocity, this.ammo.bombletCount ?? 5);
+    const stage = stageList(this.ammo)[this.stage];
+    const states = stage ? createStageStates(this.state, stage, this.stage) : [];
     this.volley.splitting = true;
     this.volley.remove(this);
     for (const state of states) {
@@ -304,6 +312,8 @@ class Projectile {
         state,
         ownerTank: this.ownerTank,
         isBomblet: true,
+        prediction: this.prediction,
+        targetPoint: this.targetPoint,
       });
       bomblet.bounces = 0;
       this.volley.add(bomblet);
@@ -324,6 +334,7 @@ class Projectile {
       tankId: collision.tankId ?? null,
       time: this.state.time,
       ammoId: this.ammo.id,
+      stage: this.stage,
       isBomblet: this.isBomblet,
       dud: false,
       bounces: this.bounces,
@@ -336,7 +347,7 @@ class Projectile {
       return;
     }
 
-    if (this.ammo.fuse === 'apex' && !this.isBomblet) {
+    if (this.ammo.fuse === 'apex' && this.stage === 0) {
       // An apex-fused shell that lands before apex is a dud.
       impact.dud = true;
       _position.set(collision.point.x, collision.point.y, collision.point.z);
@@ -362,7 +373,7 @@ class Projectile {
 
     const summary = this.system.combat.resolveExplosion({
       position: collision.point,
-      ammo: this.ammo,
+      ammo: this.effectiveAmmo,
       ownerTank: this.ownerTank,
       impactType: collision.type,
       directTankId: collision.tankId ?? null,
@@ -435,6 +446,7 @@ export class ProjectileSystem {
     ammo,
     ownerTank,
     prediction = null,
+    targetPoint = null,
     onImpact = null,
     onComplete = null,
     onEvent = null,
@@ -465,6 +477,7 @@ export class ProjectileSystem {
       state,
       ownerTank,
       prediction,
+      targetPoint,
     });
     volley.add(projectile);
     this.projectiles.push(projectile);

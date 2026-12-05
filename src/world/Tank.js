@@ -306,6 +306,49 @@ export class Tank {
     return applied;
   }
 
+  /**
+   * Shoves the hull: a launch shell picks the tank up and throws it. The
+   * manoeuvre itself is animated in `updateFlight`, which owns the position
+   * while `isAirborne` is set, so `settle` is skipped until touchdown.
+   */
+  applyImpulse({ horizontal = 0, vertical = 0, directionX = 1, directionZ = 0 } = {}) {
+    if (!this.alive || this.isMoving) return false;
+    if (Math.abs(vertical) < 0.01 && Math.abs(horizontal) < 0.01) return false;
+    this.isAirborne = true;
+    this.airTime = 0;
+    this.flightVelocity = {
+      x: directionX * horizontal,
+      y: Math.max(0, vertical),
+      z: directionZ * horizontal,
+    };
+    return true;
+  }
+
+  /** Integrates one airborne step; returns true on the landing frame. */
+  updateFlight(dt) {
+    if (!this.isAirborne) return false;
+    this.airTime += dt;
+    this.flightVelocity.y -= WORLD.gravity * dt;
+    const x = clamp(this.model.position.x + this.flightVelocity.x * dt, WORLD.minX + 4, WORLD.maxX - 4);
+    const z = clamp(this.model.position.z + this.flightVelocity.z * dt, WORLD.minZ + 3, WORLD.maxZ - 3);
+    this.model.position.x = x;
+    this.model.position.z = z;
+    this.baseY += this.flightVelocity.y * dt;
+    this.model.position.y = this.baseY;
+    // A spin keeps the hop readable on a hull that normally only tilts.
+    this.visual.tilt.rotation.x += dt * 0.9;
+
+    const ground = this.terrain.heightAt(x, z);
+    if (this.baseY <= ground + 0.12 && this.flightVelocity.y <= 0) {
+      this.isAirborne = false;
+      this.flightVelocity = null;
+      this.visual.tilt.rotation.x = 0;
+      this.settle(0, true);
+      return true;
+    }
+    return false;
+  }
+
   destroy() {
     if (!this.alive) return;
     this.alive = false;
@@ -319,6 +362,9 @@ export class Tank {
     this.alive = true;
     this.deathTime = 0;
     this.recoil = 0;
+    this.isAirborne = false;
+    this.flightVelocity = null;
+    this.airTime = 0;
     this.hand = [...AMMO_ORDER];
     this.inventory = createAmmoInventory();
     this.beginTurnMove();
@@ -366,7 +412,8 @@ export class Tank {
   update(dt, effects, elapsed) {
     this.idleTime += dt;
     this.updateMove(dt);
-    this.settle(dt);
+    if (this.isAirborne) this.updateFlight(dt);
+    else this.settle(dt);
     this.model.position.y = this.baseY;
 
     if (!this.alive) {

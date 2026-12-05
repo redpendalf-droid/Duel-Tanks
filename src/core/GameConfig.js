@@ -16,6 +16,14 @@ export const WORLD = Object.freeze({
   fogFar: 225,
 });
 
+// Vertical limits of the deformable heightfield. The floor is the lowest
+// point a crater may reach, the ceiling the highest point a builder mound
+// may reach.
+export const TERRAIN = Object.freeze({
+  floor: -2.2,
+  ceiling: 27,
+});
+
 export const CAMERA = Object.freeze({
   fov: 43,
   distance: 76,
@@ -155,19 +163,20 @@ export const MODES = Object.freeze({
 
 export const MODE_ORDER = Object.freeze(['duel', 'classic']);
 
+// Firing solution overlay: how many trajectories / impact markers the pool
+// can draw at once. Scatter shells already needed six; staged weapons such as
+// shrapnel need one line per fragment of every generation (1 + 5 + 15).
+export const PREVIEW = Object.freeze({
+  pathPool: 24,
+  markerPool: 24,
+  decimateStep: 180,
+});
+
 /**
  * Weapon hand dealt before every battle, Pocket Tanks style: a small random
  * loadout instead of a fixed arsenal. Finite rounds are spent for good, so a
  * hand that runs dry is replaced by a fresh one.
  */
-// Firing solution overlay: how many trajectories / impact markers the pool
-// can draw at once. Cluster shells already need six; staged weapons need more.
-export const PREVIEW = Object.freeze({
-  pathPool: 12,
-  markerPool: 12,
-  decimateStep: 180,
-});
-
 export const HAND = Object.freeze({
   size: 4,
   /* Seed used while ?test=1 is set, so runs stay reproducible. */

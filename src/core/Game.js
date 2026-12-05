@@ -23,6 +23,7 @@ import {
   scoreVolley,
 } from '../gameplay/BattleRules.js';
 import { CombatSystem } from '../gameplay/CombatSystem.js';
+import { HazardSystem } from '../gameplay/HazardSystem.js';
 import { AIController } from '../gameplay/AIController.js';
 import { PlayerController } from '../gameplay/PlayerController.js';
 import { AudioManager } from '../audio/AudioManager.js';
@@ -83,6 +84,16 @@ export class Game {
       tanks: this.tanks,
       effects: this.world.effects,
       combat: this.combat,
+    });
+    // Burning pools and other persistent field hazards. Purely catalog driven:
+    // any shell carrying a `hazard` block leaves one behind.
+    this.hazards = new HazardSystem({
+      scene: this.world.scene,
+      terrain: this.world.terrain,
+      tanks: this.tanks,
+      combat: this.combat,
+      effects: this.world.effects,
+      bus: this.bus,
     });
     this.ai = new AIController({
       shooter: this.enemy,
@@ -175,6 +186,7 @@ export class Game {
 
     this.bus.on('tank:damaged', (payload) => this.onTankDamaged(payload));
     this.bus.on('tank:destroyed', (payload) => this.onTankDestroyed(payload));
+    this.bus.on('combat:resolved', (summary) => this.onCombatResolved(summary));
 
     this.hud.setMuted(this.audio.muted);
     this.hud.setPhase('menu', { side: 'player', busy: false });
@@ -293,6 +305,7 @@ export class Game {
     this.world.reset();
     this.projectiles.clear();
     this.combat.clear();
+    this.hazards.clear();
     this.ai.reset();
     this.player.reset();
     this.enemy.reset();
@@ -535,6 +548,10 @@ export class Game {
     const ammo = getAmmo(ammoId);
     if (!ammo) return null;
     const muzzle = tank.getMuzzleState();
+    // Homing shells lock onto the opposing hull. The lock is resolved once,
+    // here, and reused by the live projectile so preview and reality match.
+    const target = tank === this.player ? this.enemy : this.player;
+    const targetPoint = target.getDamageCenter().clone();
     const speed = powerToSpeed(aim.power, ammo, BALLISTICS);
     const shot = {
       position: muzzle.origin,
@@ -549,8 +566,9 @@ export class Game {
       ignoreTankId: tank.id,
       collect: true,
       sampleEvery: 3,
+      targetPoint,
     });
-    return { ammo, ammoId, shot, prediction, muzzle, speed, aim };
+    return { ammo, ammoId, shot, prediction, targetPoint, muzzle, speed, aim };
   }
 
   launchVolley(owner, solution) {
@@ -601,6 +619,7 @@ export class Game {
       ammo: solution.ammo,
       ownerTank: owner,
       prediction: solution.prediction,
+      targetPoint: solution.targetPoint,
       onImpact: (impact) => this.handleImpactFeedback(impact, solution.ammo),
       onEvent: (event) => this.handleProjectileEvent(event, solution.ammo),
       onComplete: (result) => this.handleVolleyComplete(result),
@@ -659,6 +678,7 @@ export class Game {
     this.state = 'resolving';
     this.hud.setPhase('resolving', { side: result.owner === this.player ? 'player' : 'enemy' });
     this.predictionDirty = true;
+    this.applyVolleyImpulses(result);
 
     const target = result.owner === this.player ? this.enemy : this.player;
     let targetDamage = 0;
@@ -719,6 +739,45 @@ export class Game {
     this.syncHud(true);
   }
 
+  /**
+   * Throws the tanks a launch shell shoved around. Deferred to the end of the
+   * volley on purpose: while submunitions are still in the air the hit boxes
+   * must stay exactly where the shared simulation predicted them.
+   */
+  /**
+   * A resolved explosion may leave a persistent hazard behind. The catalog
+   * decides: `ammo.hazard` describes the pool, its burn time and its bite.
+   */
+  onCombatResolved(summary) {
+    const hazard = summary?.ammo?.hazard;
+    if (!hazard || !summary.point) return;
+    this.hazards.spawn({
+      position: summary.point,
+      ammo: summary.ammo,
+      ownerTank: summary.owner ?? null,
+    });
+    this.hud.setHazards(this.hazards.state());
+  }
+
+  applyVolleyImpulses(result) {
+    const seen = new Set();
+    for (const impact of result.impacts ?? []) {
+      for (const impulse of impact.summary?.impulses ?? []) {
+        const { tank } = impulse;
+        if (!tank?.alive || seen.has(tank) || typeof tank.applyImpulse !== 'function') continue;
+        seen.add(tank);
+        if (!tank.applyImpulse(impulse)) continue;
+        const own = tank === this.player;
+        this.hud.log(
+          `${own ? 'ВАС' : 'ЦЕРБЕРА'}: ОТБРОШЕН НА ${Math.round(impulse.horizontal * 10) / 10} М/С`,
+          own ? 'danger' : 'success',
+        );
+        this.world.cameraRig.addShake(0.24);
+        this.audio.playImpact(clamp(impulse.directionX * 0.6, -0.8, 0.8));
+      }
+    }
+  }
+
   aggregateStats(result) {
     const isPlayer = result.owner === this.player;
     const target = isPlayer ? this.enemy : this.player;
@@ -758,6 +817,35 @@ export class Game {
     }
   }
 
+  /**
+   * Burns every active hazard at the start of a turn, then checks the outcome:
+   * a crew can be finished off by the fire it was standing in.
+   */
+  resolveHazards() {
+    const summary = this.hazards.tickTurn();
+    this.hud.setHazards(this.hazards.state());
+    if (summary.hits.length === 0) return summary;
+    for (const hit of summary.hits) {
+      const own = hit.tank === this.player;
+      this.hud.log(
+        own ? `ОЖОГ: −${hit.amount} БРОНИ` : `ЦЕРБЕР ГОРИТ: −${hit.amount}`,
+        own ? 'danger' : 'success',
+      );
+    }
+    const own = summary.hits.some((hit) => hit.tank === this.player);
+    this.hud.showBanner(
+      'ПОЖАР',
+      `−${summary.totalDamage} БРОНИ`,
+      own ? 'ВАШ БОРТ В ОГНЕ' : 'БОРТ ЦЕРБЕРА В ОГНЕ',
+      own ? 'danger' : 'success',
+      1500,
+    );
+    this.world.cameraRig.addShake(0.16);
+    this.audio.playExplosion({ intensity: 0.45, pan: own ? -0.4 : 0.4 });
+    this.predictionDirty = true;
+    return summary;
+  }
+
   switchTurn() {
     if (this.state === 'game_over') return;
     // A volley is a full pair: the player's shot and the answer to it. The
@@ -769,6 +857,11 @@ export class Game {
       return;
     }
     this.turn += 1;
+    this.resolveHazards();
+    if (this.evaluateOutcome().finished) {
+      this.finishBattle();
+      return;
+    }
     if (this.activeSide === 'player') {
       this.startEnemyTurn();
     } else {
@@ -1118,6 +1211,7 @@ export class Game {
     this.world.cameraRig.setFollowTarget((this.player.x + this.enemy.x) * 0.5);
 
     this.projectiles.update(dt);
+    this.hazards.update(dt);
     const focus = this.projectiles.getFocusPoint();
     if (focus && (this.state === 'player_firing' || this.state === 'enemy_firing')) {
       this.world.cameraRig.setFlightFocus(focus);
@@ -1226,6 +1320,7 @@ export class Game {
           }
         : null,
       stats: { ...this.stats },
+      hazards: this.hazards.state(),
       handSeed: this.handSeed,
       hand: [...this.playerHand],
       enemyHand: [...this.enemyHand],

@@ -182,6 +182,180 @@ export const AMMO = Object.freeze({
     audioProfile: 'heavy',
     trail: Object.freeze({ sampleThreshold: 1.4, smokeEvery: 4, flashScale: 1.15, shakeScale: 0.3 }),
     stats: Object.freeze({ damage: 42 }),
+  }),
+  /* ---------------------------------------------------------------- */
+  /* Phase 5 weapons: builder, seeker, shrapnel, napalm, jumpjets     */
+  /* ---------------------------------------------------------------- */
+
+  builder: Object.freeze({
+    id: 'builder',
+    kind: 'builder',
+    behavior: 'ballistic',
+    fuse: 'impact',
+    name: 'СТРОИТЕЛЬ',
+    code: 'BD-2',
+    description: 'Насыпает вал из грунта: укрытие для себя или глухая стена перед противником.',
+    damage: 9,
+    blastRadius: 3.4,
+    craterRadius: 3.2,
+    craterDepth: 0,
+    speedFactor: 0.94,
+    gravityScale: 1.02,
+    projectileScale: 1.1,
+    trailColor: 0xffd9a8,
+    shellColor: 0xf0b878,
+    uiColor: '#ffd9a8',
+    ammoLimit: 3,
+    terrain: Object.freeze({ mode: 'raise', height: 5.6, radiusScale: 1.35 }),
+    scoreWeight: 0.95,
+    audioProfile: 'heavy',
+    trail: Object.freeze({ sampleThreshold: 1.3, smokeEvery: 3, flashScale: 0.7, shakeScale: 0.18 }),
+    stats: Object.freeze({ damage: 9 }),
+  }),
+  seeker: Object.freeze({
+    id: 'seeker',
+    kind: 'seeker',
+    behavior: 'homing',
+    fuse: 'impact',
+    name: 'САМОНАВОД',
+    code: 'SK-9',
+    description: 'Захватывает борт противника и доворачивает на него в полёте.',
+    damage: 34,
+    blastRadius: 4.6,
+    craterRadius: 3.0,
+    craterDepth: 0.9,
+    speedFactor: 0.98,
+    gravityScale: 0.86,
+    projectileScale: 1.05,
+    trailColor: 0x9fdcff,
+    shellColor: 0x76c8ff,
+    uiColor: '#9fdcff',
+    ammoLimit: 3,
+    // Tuning note: the lock is pure pursuit (the heading is retargeted every
+    // fixed step), so `turnRate` only bites during the first correction and the
+    // aim lead stays at zero. Misses still happen when the shot itself falls
+    // short, which keeps the round from being a guaranteed hit.
+    homing: Object.freeze({
+      captureRadius: 40,
+      turnRate: 4.2,
+      duration: 3.4,
+      startDelay: 0.28,
+      aimLift: 0,
+      maxLead: 12,
+      minSpeed: 18,
+    }),
+    scoreWeight: 1.08,
+    audioProfile: 'seeker',
+    trail: Object.freeze({ sampleThreshold: 0.8, smokeEvery: 0, flashScale: 0.9, shakeScale: 0.12 }),
+    stats: Object.freeze({ damage: 34 }),
+  }),
+  shrapnel: Object.freeze({
+    id: 'shrapnel',
+    kind: 'shrapnel',
+    behavior: 'staged',
+    fuse: 'apex',
+    name: 'ШРАПНЕЛЬ',
+    code: 'SH-4',
+    description: 'Раскрывается в воздухе на осколки, и каждый осколок раскрывается ещё раз.',
+    damage: 26,
+    blastRadius: 3.2,
+    craterRadius: 1.8,
+    craterDepth: 0.4,
+    speedFactor: 0.95,
+    gravityScale: 1,
+    projectileScale: 1,
+    trailColor: 0xffb3c7,
+    shellColor: 0xff8fb0,
+    uiColor: '#ffb3c7',
+    ammoLimit: 2,
+    bombletCount: 5,
+    stages: Object.freeze([
+      Object.freeze({
+        count: 5,
+        spread: 2.6,
+        lift: 1.6,
+        fan: 2.4,
+        drift: 1.1,
+        armTime: 0.22,
+        damageScale: 0.72,
+        radiusScale: 0.62,
+        craterScale: 0.3,
+        trailColor: 0xffb3c7,
+      }),
+      Object.freeze({
+        count: 3,
+        spread: 1.8,
+        lift: 1.1,
+        fan: 1.7,
+        drift: 0.7,
+        armTime: 0.34,
+        damageScale: 0.5,
+        radiusScale: 0.5,
+        craterScale: 0.2,
+        trailColor: 0xffd0dd,
+      }),
+    ]),
+    scoreWeight: 1.02,
+    audioProfile: 'cluster',
+    trail: Object.freeze({ sampleThreshold: 1.1, smokeEvery: 0, flashScale: 0.8, shakeScale: 0.12 }),
+    stats: Object.freeze({ damage: 26 }),
+  }),
+  napalm: Object.freeze({
+    id: 'napalm',
+    kind: 'napalm',
+    behavior: 'ballistic',
+    fuse: 'impact',
+    name: 'НАПАЛМ',
+    code: 'NP-6',
+    description: 'Оставляет горящую зону: урон в начале каждого хода, пока огонь не выгорит.',
+    damage: 16,
+    blastRadius: 4.0,
+    craterRadius: 3.6,
+    craterDepth: 0.5,
+    speedFactor: 0.9,
+    gravityScale: 1,
+    projectileScale: 1.15,
+    trailColor: 0xff9a4d,
+    shellColor: 0xff7a3c,
+    uiColor: '#ff9a4d',
+    ammoLimit: 2,
+    hazard: Object.freeze({
+      radius: 5.4,
+      damagePerTurn: 9,
+      turns: 3,
+      color: 0xff7a3c,
+      ignite: true,
+    }),
+    terrain: Object.freeze({ mode: 'crater' }),
+    scoreWeight: 0.95,
+    audioProfile: 'heavy',
+    trail: Object.freeze({ sampleThreshold: 1.0, smokeEvery: 2, flashScale: 1.05, shakeScale: 0.22 }),
+    stats: Object.freeze({ damage: 16 }),
+  }),
+  jumpjets: Object.freeze({
+    id: 'jumpjets',
+    kind: 'jumpjets',
+    behavior: 'ballistic',
+    fuse: 'impact',
+    name: 'ПРЫЖОК',
+    code: 'JJ-1',
+    description: 'Волна давления: подбрасывает и отталкивает борта в радиусе взрыва, своей в том числе.',
+    damage: 8,
+    blastRadius: 6.2,
+    craterRadius: 3.0,
+    craterDepth: 0.7,
+    speedFactor: 0.86,
+    gravityScale: 1.08,
+    projectileScale: 1.25,
+    trailColor: 0xa9ffe5,
+    shellColor: 0x7ff0d0,
+    uiColor: '#a9ffe5',
+    ammoLimit: 3,
+    impulse: Object.freeze({ radius: 6.6, horizontal: 15, vertical: 15.5 }),
+    scoreWeight: 0.9,
+    audioProfile: 'jumpjets',
+    trail: Object.freeze({ sampleThreshold: 1.15, smokeEvery: 3, flashScale: 1.2, shakeScale: 0.34 }),
+    stats: Object.freeze({ damage: 8 }),
   }),});
 
 export const AMMO_ORDER = Object.freeze([
@@ -191,6 +365,11 @@ export const AMMO_ORDER = Object.freeze([
   'ricochet',
   'roller',
   'digger',
+  'builder',
+  'seeker',
+  'shrapnel',
+  'napalm',
+  'jumpjets',
 ]);
 
 /** Everything that may show up in a hand. Grows with every new weapon. */
@@ -256,6 +435,26 @@ export function handHasRounds(inventory) {
 export function powerToSpeed(power, ammo, config) {
   const normalized = Math.min(1, Math.max(0, (power - config.minPower) / (config.maxPower - config.minPower)));
   return (config.baseSpeed + normalized * (config.maxPower - config.minPower) * config.speedPerPower) * ammo.speedFactor;
+}
+
+/**
+ * The same shell seen from one of its fragment stages: fragments hit softer,
+ * carve smaller craters and glow in their own colour, all declared by the
+ * stage entry in the catalog. Stage 0 is the shell itself.
+ */
+export function getStageAmmo(ammo, stageIndex = 0) {
+  if (!ammo || stageIndex <= 0) return ammo;
+  const stage = ammo.stages?.[stageIndex - 1];
+  if (!stage) return ammo;
+  return {
+    ...ammo,
+    damage: ammo.damage * (stage.damageScale ?? 1),
+    blastRadius: ammo.blastRadius * (stage.radiusScale ?? 1),
+    craterRadius: ammo.craterRadius * (stage.craterScale ?? 1),
+    craterDepth: ammo.craterDepth * (stage.craterScale ?? 1),
+    trailColor: stage.trailColor ?? ammo.trailColor,
+    shellColor: stage.shellColor ?? ammo.shellColor,
+  };
 }
 
 export function getAmmo(id) {
