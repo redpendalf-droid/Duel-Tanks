@@ -66,6 +66,58 @@ describe('Terrain 2.0 board', () => {
     expect(tank.inTunnel).toBe(false);
   });
 
+  it.each(['groundhog', 'worm', 'homingworm'])('matches preview and live travel for %s', (id) => {
+    const { scene, terrain, tank, combat, effects } = createBoard();
+    const owner = { id: 'enemy', facingSign: 1 };
+    const ammo = AMMO[id];
+    const projectiles = new ProjectileSystem({ scene, terrain, tanks: [tank], combat, effects });
+    let wall;
+    let shot;
+    if (id === 'groundhog') {
+      wall = terrain.raiseWall(-6, 0, 6, 1.5, 8);
+      terrain.raiseWall(14, 0, 6, 1.5, 8);
+      shot = { position: point(-9, 11), direction: point(1, 0), speed: 28, ammo };
+    } else {
+      if (id === 'homingworm') {
+        terrain.bury(tank);
+        tank.settle(0, true);
+        expect(tank.buried).toBe(true);
+      } else {
+        terrain.carveTunnel([point(-7, 7)], 1.5, { height: 1.5 });
+        expect(terrain.isSolid(-7, 7, 0)).toBe(false);
+      }
+      shot = { position: point(-13, 9), direction: point(1, -0.5), speed: 22, ammo };
+    }
+    const targetPoint = tank.getDamageCenter();
+    const revision = terrain.revision;
+    const preview = simulateShot({ shot, context: { terrain, tanks: [tank] }, targetPoint, sampleEvery: 1 });
+    expect(terrain.revision).toBe(revision);
+    const digging = preview.segments.find((segment) => segment.kind === 'digging').trajectory;
+    if (id === 'groundhog') {
+      expect(preview.impacts[0]).toMatchObject({ emerged: true, underground: false });
+      expect(preview.impacts[0].point.x).toBeGreaterThan(wall.max.x);
+    } else if (id === 'worm') {
+      expect(preview.impacts[0]).toMatchObject({ emerged: true });
+      expect(Math.min(...digging.map((p) => p.y))).toBeLessThan(digging[0].y);
+      expect(digging.at(-1).y).toBeGreaterThan(digging.at(-2).y);
+    } else {
+      expect(preview.impacts[0]).toMatchObject({ type: 'tank', tankId: tank.id, underground: true });
+      expect(digging.at(-1).x).toBe(digging.at(-2).x);
+      const miss = simulateShot({ shot, context: { terrain, tanks: [] }, targetPoint: point(tank.x, targetPoint.y, 8) });
+      expect(miss.impacts[0].point.x).toBeGreaterThan(tank.x + ammo.triggerOptions.radius);
+    }
+    const damage = combat.estimateVolleyDamage({ impacts: preview.impacts, ammo, targetTank: tank });
+    let volley;
+    projectiles.launch({ ownerTank: owner, ammo, shot, targetPoint, onComplete: (result) => { volley = result; } });
+    for (let i = 0; i < 180 && !volley; i += 1) projectiles.update(1 / 60);
+    expect(volley.impacts[0].point).toEqual(preview.impacts[0].point);
+    expect(volley.impacts[0].summary.totalDamage).toBe(damage);
+    expect(volley.impacts[0].summary.terrainEffect).toBe(ammo.terrain.label);
+    expect(terrain.revision).toBeGreaterThan(revision);
+    if (id === 'groundhog') expect(terrain.volume.walls.map(({ min }) => min.x)).toEqual([13.25]);
+    if (id === 'homingworm') expect(damage).toBeGreaterThan(0);
+  });
+
   it('burying a tank blocks its cannon, and Mountain Mover opens a cavity without scoring', () => {
     const { terrain, tank, combat } = createBoard();
     const initialY = tank.baseY;

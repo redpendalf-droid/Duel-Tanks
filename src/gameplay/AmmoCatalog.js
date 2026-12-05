@@ -44,6 +44,20 @@ function terrainRound({ damage = 0, radius, color, role, ...spec }) {
   };
 }
 
+function burrowingRound({ name, code, id, description, dig, damage, radius, boreRadius, color, label, ...spec }) {
+  const round = terrainRound({
+    id, name, code, description, damage, radius, color, role: 'trench',
+    flight: 'tunnel', dig: { entryRetention: 0.68, decay: 0.18, gravityScale: 0, exitOnSurface: true, ...dig },
+    craterRadius: radius,
+    terrain: { mode: 'tunnel', boreRadius, label },
+    ...spec,
+  });
+  return {
+    ...round,
+    presentation: { ...round.presentation, trail: { ...round.presentation.trail, surfaceDust: true } },
+  };
+}
+
 // Delivery, flight, trigger and payload are independent parts of each weapon.
 const SPECS = {
   standard: {
@@ -238,15 +252,15 @@ const SPECS = {
     trigger: 'impact',
     name: 'КРОТ',
     code: 'DG-5',
-    description: 'Пробивает в грунте наклонную нору, в которую можно заехать танком.',
-    payload: [{ type: 'explosion', damage: 42, radius: 5.6 }],
-    craterRadius: 4.2,
-    craterDepth: 1.6,
+    description: 'Прокладывает проезжую нору без урона. Крышу укрытия можно вскрыть землеройным снарядом.',
+    payload: [{ type: 'explosion', damage: 0, radius: 5.6 }],
+    craterRadius: 0,
+    craterDepth: 0,
     speedFactor: 0.88,
     gravityScale: 1.06,
     uiColor: '#b2f0a0',
     uses: 3,
-    terrain: Object.freeze({ mode: 'tunnel' }),
+    terrain: { mode: 'tunnel', label: 'ПРОЛОЖЕНА ПРОЕЗЖАЯ НОРА' },
     dig: Object.freeze({
       depth: 13,
       entryRetention: 0.72,
@@ -254,8 +268,8 @@ const SPECS = {
       gravityScale: 0.22,
       floor: -1.2,
     }),
-    score: { weight: 1.08 },
-    stats: Object.freeze({ damage: 42 }),
+    score: { weight: 0 },
+    stats: { damage: 0 },
     presentation: {
       trailColor: 0xb2f0a0,
       shellColor: 0x8fe27f,
@@ -263,8 +277,30 @@ const SPECS = {
       audioProfile: 'heavy',
       trail: Object.freeze({ sampleThreshold: 1.4, smokeEvery: 4, flashScale: 1.15, shakeScale: 0.3 }),
     },
-    ai: Object.freeze({ role: 'trench', cost: 0.08, preferWhen: 'trench' }),
+    ai: { role: 'mobility', cost: 0.08, preferWhen: 'mobility' },
   },
+  groundhog: burrowingRound({
+    id: 'groundhog', name: 'СУРОК', code: 'GH-1',
+    description: 'Проходит насквозь по прямой через грунт или стену и взрывается на выходе. Толстый склон может исчерпать запас хода.',
+    dig: { depth: 30, entrySlope: -0.07, floor: -2.2, pierceWalls: true },
+    damage: 32, radius: 4.9, boreRadius: 1.45, color: 0xd7a274, label: 'ПРОБИТ ПОДЗЕМНЫЙ ХОД',
+    score: { weight: 0.9 },
+  }),
+  worm: burrowingRound({
+    id: 'worm', name: 'ЧЕРВЬ', code: 'WR-1',
+    description: 'Ныряет в грунт и загибается вверх по дуге. Чтобы достать танк снизу, цельтесь в землю перед ним.',
+    dig: { depth: 25, entrySlope: -0.35, gravityScale: -1.6 },
+    damage: 28, radius: 4.5, boreRadius: 1.25, color: 0xefa786, label: 'ПРОРЫТ ВОСХОДЯЩИЙ ХОД',
+    score: { weight: 0.85 },
+  }),
+  homingworm: burrowingRound({
+    id: 'homingworm', name: 'НАВОДЯЩИЙСЯ ЧЕРВЬ', code: 'HW-1',
+    description: 'Ищет цель под поверхностью. Под танком поворачивает вверх. Если сменить позицию до выстрела, можно выйти из полосы поиска.',
+    dig: { depth: 34, entrySlope: -0.15 },
+    trigger: 'under-target', triggerOptions: { radius: 1.25, clearance: 0.6, verticalSpeed: 24 },
+    damage: 29, radius: 4.3, boreRadius: 1.15, color: 0xdca0ce, label: 'ПРОРЫТ ХОД ПОД ЦЕЛЬЮ',
+    score: { weight: 0.8 },
+  }),
   /* ---------------------------------------------------------------- */
   /* Phase 5 weapons: builder, seeker, shrapnel, napalm, jumpjets     */
   /* ---------------------------------------------------------------- */
@@ -533,6 +569,9 @@ export const AMMO_ORDER = Object.freeze([
   'dirtmover',
   'piledriver',
   'dirtslinger',
+  'groundhog',
+  'worm',
+  'homingworm',
 ]);
 
 /** Everything that may show up in a hand. Grows with every new weapon. */
@@ -559,6 +598,9 @@ export const HAND_POOL = Object.freeze(
     'dirtslinger',
     'magicwall',
     'mountainmover',
+    'groundhog',
+    'worm',
+    'homingworm',
   ].filter((id) => Object.prototype.hasOwnProperty.call(AMMO, id)),
 );
 

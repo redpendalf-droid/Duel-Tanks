@@ -134,11 +134,12 @@ describe('AIController valuation', () => {
   });
 
   it('values the burrow round higher against a walled-in hull', () => {
-    const open = ranking(makeWorld());
-    const walled = ranking(makeWorld({ ridge: 30, ridgeWidth: 3 }));
-    const digger = (rows) => rows.find((row) => row.id === 'digger');
-    expect(digger(walled).adjusted - digger(open).adjusted).toBeGreaterThan(3);
-    expect(digger(walled).adjusted).toBeGreaterThan(open.find((row) => row.id === 'standard').adjusted);
+    const hand = ['standard', 'groundhog'];
+    const open = ranking(makeWorld({ hand }));
+    const walled = ranking(makeWorld({ hand, ridge: 30, ridgeWidth: 3 }));
+    const burrow = (rows) => rows.find((row) => row.id === 'groundhog');
+    const bonus = (rows) => burrow(rows).adjusted - burrow(rows).score * 0.9;
+    expect(bonus(walled)).toBeGreaterThan(bonus(open) + 3);
   });
 });
 

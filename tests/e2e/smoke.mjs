@@ -7,7 +7,8 @@ import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright-core';
 import { COMBAT, MODES, MOVE, WORLD } from '../../src/core/GameConfig.js';
-import { AMMO, AMMO_ORDER } from '../../src/gameplay/AmmoCatalog.js';
+import { AMMO, AMMO_ORDER, dealHand } from '../../src/gameplay/AmmoCatalog.js';
+import { mulberry32 } from '../../src/core/MathUtils.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -397,12 +398,14 @@ async function run() {
     assert.equal(duelGuard.reason, 'ongoing');
 
     // Ammunition and aim can be prepared during manoeuvre; firing needs gunnery.
-    await page.evaluate(() => {
-      // Give the dud scenario a seeded hand that contains a cluster round.
-      window.__game.reseedHands(8);
+    const clusterSeed = Array.from({ length: 100 }, (_, seed) => seed)
+      .find((seed) => dealHand(mulberry32(seed)).ids.includes('cluster'));
+    assert.notEqual(clusterSeed, undefined, 'Expected a seeded hand with a cluster round');
+    await page.evaluate((seed) => {
+      window.__game.reseedHands(seed);
       window.__TANK_GAME__.dealHands();
       window.__TANK_GAME__.setControls({ elevation: 10, power: 100, ammo: 'cluster' });
-    });
+    }, clusterSeed);
     const dudPrediction = await stateSnapshot(page);
     assert.equal(dudPrediction.prediction.impacts.length, 1);
     assert.equal(dudPrediction.prediction.impacts[0].dud, true);
@@ -719,9 +722,44 @@ async function run() {
       assert.ok(after.dustVisible, `${id}: impact dust`);
     }
 
+    for (const id of ['digger', 'groundhog', 'worm', 'homingworm']) {
+      await page.evaluate(() => window.__TANK_GAME__.restart());
+      await page.locator(`[data-ammo="${id}"]`).click();
+      assert.equal(await page.locator('#ammo-description').textContent(), AMMO[id].description);
+      const before = await page.evaluate(() => {
+        const game = window.__game;
+        const api = window.__TANK_GAME__;
+        api.readyToFire();
+        for (let power = 48; power <= 67; power += 1) {
+          const { prediction } = api.setControls({ elevation: 52, power });
+          if (prediction.impacts[0]?.type !== 'terrain') continue;
+          if (!game.lastPrediction.segments.some(({ kind }) => kind === 'digging')) continue;
+          return { impact: prediction.impacts[0], board: game.debugSnapshot().board.terrain };
+        }
+        return null;
+      });
+      assert.ok(before, `${id}: expected a forecast with underground travel`);
+      await page.click('#fire-button');
+      await advanceUntil(page, (game) => game.lastVolley?.owner === game.player);
+      const after = await page.evaluate(() => {
+        const game = window.__game;
+        const impact = game.lastVolley.impacts[0];
+        return {
+          point: impact.point,
+          effect: impact.summary.terrainEffect,
+          board: game.debugSnapshot().board.terrain,
+          dustVisible: game.world.effects.smokeSystem.particles.some((particle) => particle.active),
+        };
+      });
+      assert.deepEqual(after.point, before.impact.point, `${id}: preview/live parity`);
+      assert.ok(after.board.voidColumns > before.board.voidColumns, `${id}: the shot leaves a tunnel`);
+      assert.equal(after.effect, AMMO[id].terrain.label);
+      assert.ok(after.dustVisible, `${id}: impact dust`);
+    }
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–B.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–C.',
     );
   } finally {
     await browser?.close().catch(() => {});

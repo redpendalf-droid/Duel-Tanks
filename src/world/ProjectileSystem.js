@@ -263,6 +263,17 @@ class Projectile {
     this.lastTrailPosition.copy(_position);
     if (this.trailDistance > (this.effectiveAmmo.presentation.trail?.sampleThreshold ?? 1.1)) {
       this.trailDistance = 0;
+      if (this.state.underground && this.effectiveAmmo.presentation.trail?.surfaceDust) {
+        const surface = this.system.terrain.heightAt(_position.x, _position.z);
+        if (surface >= _position.y && surface - _position.y <= this.effectiveAmmo.terrain.boreRadius * 2) {
+          this.system.effects.smoke({
+            position: new THREE.Vector3(_position.x, surface + 0.15, _position.z),
+            velocity: new THREE.Vector3(0, 1.4, 0), size: 0.42, life: 0.75, opacity: 0.24, color: 0xb29a78,
+          });
+        }
+        this.orientVisual();
+        return;
+      }
       this.system.effects.trail(
         _position.clone(),
         this.effectiveAmmo.presentation.trailColor,
@@ -329,7 +340,7 @@ class Projectile {
 
   resolveImpact(collision) {
     if (collision.type === 'out') {
-      if (this.tunnelPath && !this.trace) this.system.terrain.drillTunnel?.(this.tunnelPath.slice(0, -1));
+      if (this.tunnelPath && !this.trace) this.system.combat.carveShotTunnel(this.effectiveAmmo, this.tunnelPath.slice(0, -1));
       return;
     }
     const impact = {

@@ -317,7 +317,15 @@ function beginRolling(state, collision, ammo, terrain) {
 function beginDigging(state, collision, ammo) {
   const dig = ammo.dig;
   if (!dig || state.digLeft <= 0) return false;
-  state.velocity = scaled(state.velocity, dig.entryRetention ?? BALLISTICS.dig.entryRetention);
+  const retention = dig.entryRetention ?? BALLISTICS.dig.entryRetention;
+  const speed = Math.hypot(state.velocity.x, state.velocity.y, state.velocity.z);
+  const horizontal = Math.hypot(state.velocity.x, state.velocity.z);
+  if (dig.entrySlope != null && horizontal > EPSILON) {
+    const heading = { x: state.velocity.x / horizontal, y: dig.entrySlope, z: state.velocity.z / horizontal };
+    state.velocity = scaled(normalizeVector(heading), speed * retention);
+  } else {
+    state.velocity = scaled(state.velocity, retention);
+  }
   state.phase = PHASE.DIGGING;
   state.underground = true;
   reposition(state, collision.point);
@@ -390,12 +398,28 @@ function terrainImpact(state, terrain, extra = {}) {
   };
 }
 
-/**
- * Digging phase: the shell keeps its heading under the surface until the depth
- * budget runs out, then detonates below ground. A one-layer heightfield has no
- * tunnel ceiling, so the crater is carved from underneath and line of sight is
- * ignored for the blast (see CombatSystem.resolveExplosion).
- */
+/** Find the surface exit without interrupting travel through existing cavities. */
+function digExit(state, terrain, dig) {
+  if (!dig.exitOnSurface && !dig.exitOnAir) return null;
+  const inside = ({ x, y, z }) => {
+    if (dig.exitOnSurface) {
+      return y <= terrain.heightAt(x, z) || Boolean(dig.pierceWalls && terrain.volume?.wallAt(x, y, z));
+    }
+    return terrain.isSolid?.(x, y, z) ?? y <= terrain.heightAt(x, z);
+  };
+  const { previous, position } = state;
+  if (inside(position)) return null;
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < BALLISTICS.crossingRefinements; i += 1) {
+    const mid = (low + high) / 2;
+    if (inside(pointAt(previous, position, mid))) low = mid;
+    else high = mid;
+  }
+  return high;
+}
+
+/** Dig until the first tank, surface exit or end of the travel budget. */
 function stepDiggingPhase(state, dt, runtime) {
   const { ammo, context, ignoreTankId = null } = runtime;
   const dig = ammo.dig ?? {};
@@ -411,25 +435,32 @@ function stepDiggingPhase(state, dt, runtime) {
   state.previous.y = state.position.y;
   state.previous.z = state.position.z;
 
-  state.velocity.y -= state.gravity * gravityScale * dt;
+  if (!state.triggered) state.velocity.y -= state.gravity * gravityScale * dt;
   state.velocity = scaled(state.velocity, Math.max(0, 1 - decay * dt));
   const speed = Math.hypot(state.velocity.x, state.velocity.y, state.velocity.z);
+  const floorTime = state.velocity.y < 0 ? Math.max(0, (floor - state.position.y) / state.velocity.y) : Infinity;
+  const travelTime = Math.min(dt, floorTime, state.digLeft / Math.max(speed, EPSILON));
 
-  state.position.x += state.velocity.x * dt;
-  state.position.y += state.velocity.y * dt;
-  state.position.z += state.velocity.z * dt;
-  state.digLeft -= speed * dt;
+  state.position.x += state.velocity.x * travelTime;
+  state.position.y += state.velocity.y * travelTime;
+  state.position.z += state.velocity.z * travelTime;
+  state.digLeft -= speed * travelTime;
 
   if (!isPointInBounds(state.position, BALLISTICS.dig.boundaryMargin)) {
     return { type: 'impact', collision: { type: 'out', point: { ...state.position }, time: state.time } };
   }
   const tankHit = findTankCollision(state, context, ignoreTankId);
-  if (tankHit) return { type: 'impact', collision: { ...tankHit, underground: true } };
-  if (dig.exitOnAir && !(terrain.isSolid?.(state.position.x, state.position.y, state.position.z)
-    ?? state.position.y <= terrain.heightAt(state.position.x, state.position.z))) {
-    return { type: 'impact', collision: terrainImpact(state, terrain, { underground: true }) };
+  const exit = digExit(state, terrain, dig);
+  if (tankHit && (exit === null || tankHit.t <= exit)) {
+    return { type: 'impact', collision: { ...tankHit, underground: true } };
   }
-  if (state.digLeft <= 0 || state.position.y <= floor || speed < BALLISTICS.dig.minSpeed) {
+  if (exit !== null) {
+    return { type: 'impact', collision: terrainImpact(state, terrain, {
+      t: exit, point: pointAt(state.previous, state.position, exit),
+      underground: !dig.exitOnSurface, emerged: Boolean(dig.exitOnSurface),
+    }) };
+  }
+  if (state.digLeft <= EPSILON || travelTime === floorTime || speed < BALLISTICS.dig.minSpeed) {
     return { type: 'impact', collision: terrainImpact(state, terrain, { underground: true }) };
   }
   return null;
@@ -507,6 +538,10 @@ export function advanceProjectile(state, dt, runtime = {}) {
       return { type: 'split', children: createStageStates(state, stage, stageIndex) };
     }
     if (tuning.verticalSpeed !== undefined) {
+      if (state.phase === PHASE.DIGGING) {
+        // The turn supersedes the unused fraction of this digging step.
+        state.digLeft += Math.hypot(state.position.x - point.x, state.position.y - point.y, state.position.z - point.z);
+      }
       reposition(state, point);
       state.velocity = { x: 0, y: tuning.verticalSpeed, z: 0 };
       state.triggered = true;
@@ -515,12 +550,12 @@ export function advanceProjectile(state, dt, runtime = {}) {
     return { type: 'impact', collision: { type: 'air', point, t, time: state.time, underground: state.underground, trace } };
   }
   if (!collision) return null;
-  if (collision.type === 'terrain' && !collision.wall && state.phase === PHASE.BALLISTIC) {
-    if (flight === 'skip' && applyBounce(state, collision, ammo, context.terrain)) {
+  if (collision.type === 'terrain' && state.phase === PHASE.BALLISTIC) {
+    if (!collision.wall && flight === 'skip' && applyBounce(state, collision, ammo, context.terrain)) {
       return { type: 'bounce', collision, count: state.bounceLeft };
     }
-    if ((flight === 'terrain-follow' && beginRolling(state, collision, ammo, context.terrain)) ||
-        (flight === 'tunnel' && beginDigging(state, collision, ammo))) {
+    if ((!collision.wall && flight === 'terrain-follow' && beginRolling(state, collision, ammo, context.terrain)) ||
+        (flight === 'tunnel' && (!collision.wall || ammo.dig?.pierceWalls) && beginDigging(state, collision, ammo))) {
       return { type: 'transition', collision, phase: state.phase };
     }
   }
@@ -693,7 +728,7 @@ export function runProjectilePhases(state, context, options = {}) {
       targetPoint,
     });
     steps += 1;
-    if (collect && !state.ray && steps % sampleEvery === 0) flat.push({ ...state.position });
+    if (collect && !event && !state.ray && steps % sampleEvery === 0) flat.push({ ...state.position });
 
     if (event) {
       onEvent?.(event);

@@ -149,6 +149,12 @@ export class TerrainVolume {
     return changed;
   }
 
+  breachWalls(path) {
+    const count = this.walls.length;
+    this.walls = this.walls.filter((wall) => !path.slice(1).some((point, i) => boxEntry(path[i], point, wall) !== null));
+    return this.walls.length !== count;
+  }
+
   clearWalls(point, radius) {
     const count = this.walls.length;
     this.walls = this.walls.filter(({ min, max }) => {

@@ -54,7 +54,7 @@ describe('CombatSystem forecasts', () => {
 
   it('passes the burrow rule on to the damage estimator', () => {
     const { target, combat } = makeWorld();
-    const ammo = getAmmo('digger');
+    const ammo = getAmmo('groundhog');
     const seen = [];
     const original = combat.estimateDamage.bind(combat);
     combat.estimateDamage = (args) => {
@@ -75,7 +75,7 @@ describe('CombatSystem forecasts', () => {
 
   it('does not shield a burrowed blast behind a crest', () => {
     const { shooter, target, combat } = makeWorld();
-    const ammo = getAmmo('digger');
+    const ammo = getAmmo('groundhog');
     // The hull is behind a crest: flat fire is blocked, the tunnel is not.
     combat.hasLineOfSight = () => false;
 

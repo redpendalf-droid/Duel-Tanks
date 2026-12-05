@@ -42,8 +42,8 @@ function ammoCard(ammo, index, inventory) {
 function ammoTrait(ammo) {
   if (ammo.bounce?.count) return `${ammo.bounce.count} ОТСКОКА ПО РЕЛЬЕФУ`;
   if (ammo.roll) return 'КАЧИТСЯ ПО ГРУНТУ';
-  if (ammo.dig) return 'ВЗРЫВ ПОД ЗЕМЛЁЙ';
   if (ammo.terrain?.label) return ammo.terrain.label;
+  if (ammo.dig) return 'ВЗРЫВ ПОД ЗЕМЛЁЙ';
   if (ammo.terrain?.mode === 'raise') return 'НАСЫПАЕТ ВАЛ';
   if (ammo.homing) return 'САМОНАВЕДЕНИЕ';
   const stages = payloadOf(ammo, 'submunitions')?.stages;

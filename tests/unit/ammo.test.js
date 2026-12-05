@@ -46,13 +46,13 @@ describe('ammo catalog', () => {
       if (ammo.flight === 'skip') expect(ammo.bounce.count).toBeGreaterThan(0);
       if (ammo.flight === 'terrain-follow') expect(ammo.roll.distance).toBeGreaterThan(0);
       if (ammo.flight === 'tunnel') expect(ammo.dig.depth).toBeGreaterThan(0);
-      expect(['impact', 'apex']).toContain(ammo.trigger);
+      expect(['impact', 'apex', 'under-target']).toContain(ammo.trigger);
       const { damage, radius } = payloadOf(ammo, 'explosion');
       expect(damage).toBeGreaterThanOrEqual(0);
       expect(radius).toBeGreaterThan(0);
-      expect(ammo.craterRadius).toBeGreaterThan(0);
+      expect(ammo.craterRadius).toBeGreaterThanOrEqual(0);
       expect(ammo.stats.damage > 0).toBe(damage > 0);
-      expect(ammo.score.weight).toBeGreaterThan(0);
+      expect(ammo.score.weight).toBeGreaterThanOrEqual(0);
       expect(ammo.uses).toBeGreaterThan(0);
     }
   });

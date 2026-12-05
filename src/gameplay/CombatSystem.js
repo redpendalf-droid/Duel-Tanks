@@ -103,6 +103,15 @@ export class CombatSystem {
     return total;
   }
 
+  carveShotTunnel(ammo, path) {
+    if (ammo.terrain?.mode !== 'tunnel' || !path || path.length < 2) return false;
+    const { boreRadius } = ammo.terrain;
+    if (boreRadius != null) {
+      return this.terrain.boreTunnel?.(path, boreRadius, { pierceWalls: ammo.dig?.pierceWalls }) ?? false;
+    }
+    return this.terrain.drillTunnel?.(path) ?? false;
+  }
+
   resolveExplosion({
     position,
     ammo,
@@ -144,8 +153,8 @@ export class CombatSystem {
         crater = Boolean(this.terrain.raiseWall?.(blastPoint.x, blastPoint.z, ammo.terrain.height));
       } else if (terrainMode === 'clear') {
         crater = Boolean(this.terrain.clearAround?.(blastPoint, ammo.craterRadius));
-      } else if (terrainMode === 'tunnel' && this.terrain.drillTunnel) {
-        crater = tunnelPath ? this.terrain.drillTunnel(tunnelPath) : false;
+      } else if (terrainMode === 'tunnel') {
+        crater = this.carveShotTunnel(ammo, tunnelPath);
       } else {
         this.terrain.carveCrater(
           blastPoint,

@@ -229,6 +229,13 @@ export class Terrain {
     return true;
   }
 
+  boreTunnel(path, radius, { pierceWalls = false } = {}) {
+    const excavated = this.volume.carveTunnel(path, radius);
+    const breached = pierceWalls && this.volume.breachWalls(path);
+    if (excavated || breached) this.volumeChanged();
+    return excavated || breached;
+  }
+
   /** The drill opens a driveable ramp along its underground path. */
   drillTunnel(path) {
     if (path.length === 0) return false;
