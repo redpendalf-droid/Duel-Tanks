@@ -1974,6 +1974,7 @@ kbd {
   color: #ff8d5a;
 }
 
+.hud.is-scored .health-block,
 .hud.is-training .health-block {
   display: none;
 }

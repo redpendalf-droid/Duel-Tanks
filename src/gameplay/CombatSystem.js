@@ -184,6 +184,8 @@ export class CombatSystem {
       const blocked =
         !direct && !underground && !this.hasLineOfSight(blastPoint, _damageCenter);
       if (blocked) damage *= COMBAT.blockedLineOfSightMultiplier;
+      // The scoring rules apply their own direct-hit multiplier.
+      const scoreBase = direct ? ammo.damage : damage;
       damage = Math.round(damage);
       if (damage < COMBAT.minDamage) continue;
 
@@ -191,6 +193,7 @@ export class CombatSystem {
         tank,
         ammo,
         amount: damage,
+        scoreBase,
         direct,
         blocked,
         ownerTank,
@@ -251,6 +254,7 @@ export class CombatSystem {
     tank,
     ammo = null,
     amount = 0,
+    scoreBase = amount,
     direct = false,
     blocked = false,
     ownerTank = null,
@@ -268,6 +272,9 @@ export class CombatSystem {
     const hit = {
       tank,
       amount: applied,
+      scoreBase,
+      ammo,
+      owner: ownerTank,
       direct,
       blocked,
       self: tank === ownerTank,

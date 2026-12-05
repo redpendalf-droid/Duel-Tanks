@@ -6,6 +6,7 @@ import { AIController } from '../../src/gameplay/AIController.js';
 import { directionFromAngles, simulateShot } from '../../src/gameplay/Ballistics.js';
 import {
   OUTCOME_REASON,
+  getMode,
   resolveOutcome,
   scoreVolley,
 } from '../../src/gameplay/BattleRules.js';
@@ -39,7 +40,7 @@ function fullInventory() {
  * the browser smoke test used to cover, and the only place where a full match
  * runs on one ballistics path.
  */
-function createBattle({ mode = 'classic', armour = 120 } = {}) {
+function createBattle({ mode = 'duel', armour = 120 } = {}) {
   const scene = new THREE.Scene();
   const terrain = new Terrain(scene, {});
   const player = createTank({
@@ -83,6 +84,7 @@ function createBattle({ mode = 'classic', armour = 120 } = {}) {
     addDecal: noop,
   };
   const combat = new CombatSystem({ terrain, tanks, effects, scenery: null, bus });
+  combat.preserveArmour = Boolean(getMode(mode).preserveArmour);
   const hazards = new HazardSystem({ scene, terrain, tanks, combat, effects, bus });
   const projectiles = new ProjectileSystem({ scene, terrain, tanks, effects, combat });
   const ai = new AIController({ shooter: enemy, target: player, terrain, combat, tanks });
@@ -212,7 +214,7 @@ function terrainReport(terrain) {
 function playMatch(battle, script) {
   const scores = { player: 0, enemy: 0 };
   const health = { player: battle.player.health, enemy: battle.enemy.health };
-  const rounds = MODES.classic.volleys / 2;
+  const rounds = MODES.classic.volleys;
   const report = {
     volleysPlayed: 0,
     playerVolleys: 0,
@@ -239,7 +241,6 @@ function playMatch(battle, script) {
       power: aim.power,
     });
     report.playerVolleys += 1;
-    report.volleysPlayed += 1;
     scores.player += playerVolley.points;
     // Parity inside a live battle: what the HUD forecasts is what lands. Only
     // a wrecked hull can eat less than the forecast, because it stops counting.
@@ -316,7 +317,7 @@ describe('headless full battle', () => {
     expect(report.outcome.reason).toBe(OUTCOME_REASON.destroyed);
     expect(battle.player.alive && battle.enemy.alive).toBe(false);
     expect(report.volleysPlayed).toBeLessThan(MODES.classic.volleys);
-    expect(report.volleysPlayed).toBe(report.playerVolleys + report.aiVolleys);
+    expect(report.volleysPlayed).toBe(report.aiVolleys);
     expect(report.hardestHit).toBeGreaterThan(0);
     expect(report.parityVolleys).toBeGreaterThan(0);
     // The commander never stalls a frame.
@@ -327,15 +328,17 @@ describe('headless full battle', () => {
   });
 
   it('survives the ten volleys of classic mode and ends on points', () => {
-    // Heavy armour: the point is the volley limit, not the wreck.
-    const battle = createBattle({ mode: 'classic', armour: 1200 });
+    const battle = createBattle({ mode: 'classic' });
     const report = playMatch(battle, SCRIPT);
 
     expect(report.volleysPlayed).toBe(MODES.classic.volleys);
-    expect(report.playerVolleys).toBe(MODES.classic.volleys / 2);
-    expect(report.aiVolleys).toBe(MODES.classic.volleys / 2);
+    expect(report.playerVolleys).toBe(MODES.classic.volleys);
+    expect(report.aiVolleys).toBe(MODES.classic.volleys);
     expect(report.outcome.finished).toBe(true);
+    expect(report.outcome.reason).toBe(OUTCOME_REASON.points);
     expect(report.outcome.scores).toEqual(report.scores);
+    expect(battle.tanks.map((tank) => tank.health)).toEqual([120, 120]);
+    expect(battle.events.some((event) => event.type === 'tank:destroyed')).toBe(false);
     expect(report.hardestHit).toBeGreaterThan(0);
     // Ten volleys of earthworks: the field really moved.
     expect(battle.terrain.craterCount + battle.terrain.moundCount).toBeGreaterThan(1);

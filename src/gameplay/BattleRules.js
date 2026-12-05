@@ -21,22 +21,21 @@ export const OUTCOME_REASON = Object.freeze({
 });
 
 export function getMode(modeId) {
-  return MODES[modeId] ?? MODES[DEFAULT_MODE];
+  return Object.hasOwn(MODES, modeId) ? MODES[modeId] : MODES[DEFAULT_MODE];
 }
 
-/** Points earned by a single damage hit. Self-damage never scores. */
+/** Signed points for one hit, before adding it to the shooter's score. */
 export function scoreHit(hit, ammo, { directBonus = COMBAT.directHitMultiplier } = {}) {
-  if (!hit || hit.self) return 0;
-  const amount = Number(hit.amount) || 0;
+  const amount = Number(hit?.scoreBase ?? hit?.amount) || 0;
   if (amount <= 0) return 0;
   const proximity = hit.direct ? directBonus : 1;
-  return Math.round(amount * proximity * (Number(ammo?.scoreWeight) || 1));
+  const weight = ammo?.score?.weight ?? ammo?.scoreWeight ?? 1;
+  const points = Math.round(amount * proximity * weight);
+  return hit.self && points ? -points : points;
 }
 
 /**
- * Points earned by one completed volley. Every hit the owner landed on the
- * opposing hull scores; self-damage never does, so a suicidal cluster cannot
- * buy points.
+ * Net points from a crew's shot, including all submunition hits and penalties.
  *
  * @param {{impacts?:Array, owner?:object, ammo?:object}} result  volley result
  */
@@ -48,8 +47,8 @@ export function scoreVolley(result = {}, { directBonus } = {}) {
     if (!summary) continue;
     const ammo = summary.ammo ?? result.ammo ?? null;
     for (const hit of summary.hits ?? []) {
-      if (owner && hit?.tank === owner) continue;
-      total += scoreHit(hit, ammo, { directBonus });
+      const self = hit?.self || (owner !== null && hit?.tank === owner);
+      total += scoreHit(self ? { ...hit, self } : hit, ammo, { directBonus });
     }
   }
   return total;
@@ -96,7 +95,20 @@ export function resolveOutcome({ mode = DEFAULT_MODE, alive = {}, scores = {}, v
   const rules = getMode(mode);
   if (rules.training) return ongoing;
 
-  // Destruction decides immediately in the competitive modes.
+  // Classic mode ends on the volley limit and is decided by points.
+  const limit = rules.volleys;
+  if (Number.isFinite(limit)) {
+    if (volleysPlayed < limit) return ongoing;
+    if (normalizedScores.player > normalizedScores.enemy) {
+      return { finished: true, outcome: OUTCOME.victory, reason: OUTCOME_REASON.points, scores: normalizedScores };
+    }
+    if (normalizedScores.enemy > normalizedScores.player) {
+      return { finished: true, outcome: OUTCOME.defeat, reason: OUTCOME_REASON.points, scores: normalizedScores };
+    }
+    return { finished: true, outcome: OUTCOME.draw, reason: OUTCOME_REASON.points, scores: normalizedScores };
+  }
+
+  // Duel ends when either crew is destroyed.
   if (!playerAlive && !enemyAlive) {
     return { finished: true, outcome: OUTCOME.draw, reason: OUTCOME_REASON.destroyed, scores: normalizedScores };
   }
@@ -105,18 +117,6 @@ export function resolveOutcome({ mode = DEFAULT_MODE, alive = {}, scores = {}, v
   }
   if (!playerAlive) {
     return { finished: true, outcome: OUTCOME.defeat, reason: OUTCOME_REASON.destroyed, scores: normalizedScores };
-  }
-
-  // Classic mode ends on the volley limit and is decided by points.
-  const limit = rules.volleys;
-  if (Number.isFinite(limit) && volleysPlayed >= limit) {
-    if (normalizedScores.player > normalizedScores.enemy) {
-      return { finished: true, outcome: OUTCOME.victory, reason: OUTCOME_REASON.points, scores: normalizedScores };
-    }
-    if (normalizedScores.enemy > normalizedScores.player) {
-      return { finished: true, outcome: OUTCOME.defeat, reason: OUTCOME_REASON.points, scores: normalizedScores };
-    }
-    return { finished: true, outcome: OUTCOME.draw, reason: OUTCOME_REASON.points, scores: normalizedScores };
   }
 
   return ongoing;

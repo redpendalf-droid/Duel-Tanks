@@ -284,7 +284,7 @@ export class HUD {
         <div class="start-screen__grid">
           <div class="start-screen__panel">
             <div class="start-screen__eyebrow"><span>07</span> АРТИЛЛЕРИЙСКИЙ ПРОТОКОЛ <i></i> 2.5D</div>
-            <h1 class="start-screen__title">ДУЭЛЬ<br /><em>БРОНИ</em></h1>
+            <h1 class="start-screen__title">ТАНКОВАЯ<br /><em>ДУЭЛЬ</em></h1>
             <p class="start-screen__lead">Два экипажа. Один сектор. Точный расчёт траектории решает исход боя.</p>
             <p class="start-screen__copy">Управляйте углом, мощностью и азимутом орудия. Учитывайте рельеф и выбирайте боеприпас: бронебойный, фугасный или кассетный. Каждое попадание меняет ландшафт.</p>
             <div class="mode-switch" role="group" aria-label="Режим боя">
@@ -320,7 +320,7 @@ export class HUD {
               <strong>${playerIdentity.callsign}</strong>
               <small>${playerIdentity.designation}</small>
               <span class="start-brief__line"></span>
-              <em>${COMBAT.maxHealth} ЕД. БРОНИ</em>
+              <em data-start-armour>${COMBAT.maxHealth} ЕД. БРОНИ</em>
             </div>
             <div class="start-brief__versus"><span></span><b>VS</b><span></span></div>
             <div class="start-brief__tank start-brief__tank--enemy">
@@ -328,7 +328,7 @@ export class HUD {
               <strong>${enemyIdentity.callsign}</strong>
               <small>${enemyIdentity.designation}</small>
               <span class="start-brief__line"></span>
-              <em>${COMBAT.maxHealth} ЕД. БРОНИ</em>
+              <em data-start-armour>${COMBAT.maxHealth} ЕД. БРОНИ</em>
             </div>
             <div class="start-brief__intel">
               <span>РАЗВЕДДАННЫЕ</span>
@@ -675,6 +675,9 @@ export class HUD {
     this.hud.classList.toggle('is-scored', scored);
     this.hud.classList.toggle('is-training', training);
     this.q('.tank-card--enemy .tank-card__role').textContent = training ? 'МИШЕНЬ' : 'ПРОТИВНИК';
+    this.root.querySelectorAll('[data-start-armour]').forEach((node) => {
+      node.hidden = scored || training;
+    });
     this.setVolley(volleyIndex, { limit: volleys });
     this.setScores(scores);
   }
@@ -703,7 +706,11 @@ export class HUD {
   /** Floating "+36 ОЧКИ" popup, only where points actually decide the match. */
   showScoreAward({ point, points, own = true } = {}) {
     if (!points || !this.scored) return;
-    this.spawnDamageNumber(point, points, { score: true, enemy: !own });
+    this.spawnDamageNumber(point, points, {
+      score: true,
+      enemy: !own,
+      label: points < 0 ? 'САМОУРОН' : 'ОЧКИ',
+    });
   }
 
   setPhase(phase, { side = 'player', title, sub, busy = true } = {}) {
@@ -899,7 +906,7 @@ export class HUD {
     const distance = Math.round(Math.hypot(dx, dz));
     this.q('#impact-distance').textContent = `${String(distance).padStart(3, '0')} М`;
     this.q('#flight-time').textContent = `${prediction.duration.toFixed(1)} с`;
-    this.q('#expected-damage').textContent = expectedDamage > 0 ? `−${expectedDamage}` : '0';
+    this.q('#expected-damage').textContent = expectedDamage > 0 ? `${this.scored ? '' : '−'}${expectedDamage}` : '0';
 
     const predictsTank =
       !dud &&
@@ -998,6 +1005,7 @@ export class HUD {
     void card.offsetWidth;
     card.classList.add('is-hit');
     this.flash(payload.direct && isPlayer ? 'danger' : payload.direct ? 'hit' : 'splash');
+    if (this.scored) return;
     const point = payload.point ?? payload.impactPoint;
     if (point) this.spawnDamageNumber(point, payload.amount, {
       direct: payload.direct,
@@ -1034,7 +1042,8 @@ export class HUD {
     if (blocked) el.classList.add('is-blocked');
     if (enemy) el.classList.add('is-enemy');
     const caption = label ?? (score ? 'ОЧКИ' : direct ? 'ПРЯМОЕ ПОПАДАНИЕ' : blocked ? 'УКРЫТИЕ' : 'ОСКОЛКИ');
-    el.innerHTML = `<b>${score ? '+' : '−'}${formatNumber(amount)}</b><span>${caption}</span>`;
+    const sign = score && amount > 0 ? '+' : '−';
+    el.innerHTML = `<b>${sign}${formatNumber(Math.abs(amount))}</b><span>${caption}</span>`;
     el.style.left = `${screen.x}px`;
     el.style.top = `${screen.y}px`;
     this.damageLayer.appendChild(el);

@@ -17,10 +17,10 @@ import { AMMO, AMMO_ORDER, dealHand, getAmmo, powerToSpeed } from '../gameplay/A
 import { simulateShot } from '../gameplay/Ballistics.js';
 import {
   OUTCOME_REASON,
-  bothAlive,
   getMode,
   isScoredMode,
   resolveOutcome,
+  scoreHit,
   scoreVolley,
 } from '../gameplay/BattleRules.js';
 import { snapshotBoard } from '../gameplay/BoardState.js';
@@ -250,7 +250,7 @@ export class Game {
 
   /** Both crews are still in the fight and the match is not finished. */
   isBattleActive() {
-    return this.state !== 'game_over' && bothAlive({ player: this.player.alive, enemy: this.enemy.alive });
+    return this.state !== 'game_over' && !this.evaluateOutcome().finished;
   }
 
   /** Single source of truth for the outcome of the match (see BattleRules). */
@@ -320,8 +320,8 @@ export class Game {
     this.world.reset();
     this.projectiles.clear();
     this.combat.clear();
-    const { training } = getMode(this.mode);
-    this.combat.preserveArmour = Boolean(training);
+    const { training, preserveArmour } = getMode(this.mode);
+    this.combat.preserveArmour = Boolean(preserveArmour);
     this.hazards.clear();
     this.ai.reset();
     this.player.reset();
@@ -715,7 +715,7 @@ export class Game {
     this.lastVolley = result;
     this.currentVolley = null;
     this.world.cameraRig.setFlightFocus(null);
-    this.aggregateStats(result);
+    const points = this.aggregateStats(result);
     this.state = 'resolving';
     this.hud.setPhase('resolving', { side: result.owner === this.player ? 'player' : 'enemy' });
     this.predictionDirty = true;
@@ -739,7 +739,16 @@ export class Game {
     }
 
     if (!anyDestroyed) {
-      if (targetHit) {
+      if (isScoredMode(this.mode) && (targetHit || points !== 0)) {
+        const playerShot = result.owner === this.player;
+        this.hud.showBanner(
+          playerShot ? 'ВАШ ВЫСТРЕЛ' : 'ВЫСТРЕЛ ЦЕРБЕРА',
+          points === 0 ? '0 ОЧКОВ' : `${points < 0 ? '−' : '+'}${Math.abs(points)} К СЧЁТУ`,
+          points < 0 ? 'ШТРАФ ЗА САМОУРОН' : targetHit ? 'ЦЕЛЬ ПОРАЖЕНА' : 'ВЫСТРЕЛ ЗАВЕРШЁН',
+          (points >= 0) === playerShot ? 'success' : 'danger',
+          TURN.hitBannerDuration,
+        );
+      } else if (targetHit) {
         const playerShot = result.owner === this.player;
         const description = playerShot ? 'ЦЕЛЬ ПОВРЕЖДЕНА' : 'БРОНЯ ВЫДЕРЖАЛА';
         this.hud.showBanner(
@@ -851,16 +860,19 @@ export class Game {
       this.stats.enemyHits += hitTarget ? 1 : 0;
     }
 
-    // Classic mode is decided on points, so scoring rides along with the real
-    // damage bookkeeping: one place, one source of truth (see BattleRules).
-    const mode = getMode(this.mode);
-    if (mode.training) return;
-    const points = scoreVolley(result, { directBonus: mode.scoreDirectBonus });
-    if (points > 0) {
-      this.scores[isPlayer ? 'player' : 'enemy'] += points;
-      this.hud.showScoreAward({ point: target.getDamageCenter(), points, own: isPlayer });
-      this.hud.setScores(this.scores, { scored: true });
-    }
+    if (!isScoredMode(this.mode)) return 0;
+    const points = scoreVolley(result, { directBonus: getMode(this.mode).scoreDirectBonus });
+    const markerTank = points < 0 ? result.owner : target;
+    this.awardPoints(result.owner, points, markerTank);
+    return points;
+  }
+
+  awardPoints(owner, points, markerTank) {
+    if (!points || (owner !== this.player && owner !== this.enemy)) return;
+    const own = owner === this.player;
+    this.scores[own ? 'player' : 'enemy'] += points;
+    this.hud.showScoreAward({ point: markerTank.getDamageCenter(), points, own });
+    this.hud.setScores(this.scores);
   }
 
   /**
@@ -871,7 +883,13 @@ export class Game {
     const summary = this.hazards.tickTurn();
     this.hud.setHazards(this.hazards.state());
     if (getMode(this.mode).training || summary.hits.length === 0) return summary;
+    const scored = isScoredMode(this.mode);
     for (const hit of summary.hits) {
+      if (scored) {
+        const points = scoreHit(hit, hit.ammo, { directBonus: getMode(this.mode).scoreDirectBonus });
+        this.awardPoints(hit.owner, points, hit.tank);
+        continue;
+      }
       const own = hit.tank === this.player;
       this.hud.log(
         own ? `ОЖОГ: −${hit.amount} БРОНИ` : `ЦЕРБЕР ГОРИТ: −${hit.amount}`,
@@ -881,7 +899,7 @@ export class Game {
     const own = summary.hits.some((hit) => hit.tank === this.player);
     this.hud.showBanner(
       'ПОЖАР',
-      `−${summary.totalDamage} БРОНИ`,
+      scored ? 'ВОЗДЕЙСТВИЕ ОГНЯ' : `−${summary.totalDamage} БРОНИ`,
       own ? 'ВАШ БОРТ В ОГНЕ' : 'БОРТ ЦЕРБЕРА В ОГНЕ',
       own ? 'danger' : 'success',
       TURN.hazardBannerDuration,
@@ -897,17 +915,15 @@ export class Game {
     // A volley is a full pair: the player's shot and the answer to it. The
     // counter advances before the outcome is checked so the ten-volley mode
     // ends on the last exchange instead of granting an extra shot.
-    if (this.activeSide === 'enemy') this.volleyIndex += 1;
+    // The last exchange includes its hazard tick, just like earlier exchanges.
+    const closesVolley = this.activeSide === 'enemy';
+    this.resolveHazards();
+    if (closesVolley) this.volleyIndex += 1;
     if (this.evaluateOutcome().finished) {
       this.finishBattle();
       return;
     }
     this.turn += 1;
-    this.resolveHazards();
-    if (this.evaluateOutcome().finished) {
-      this.finishBattle();
-      return;
-    }
     if (this.activeSide === 'player' && !getMode(this.mode).training) {
       this.startEnemyTurn();
     } else {
@@ -917,6 +933,8 @@ export class Game {
 
   finishBattle() {
     if (this.state === 'game_over') return;
+    const decision = this.evaluateOutcome();
+    if (!decision.finished) return;
     this.clearTimers();
     this.state = 'game_over';
     this.activeSide = 'none';
@@ -925,10 +943,10 @@ export class Game {
     this.world.preview.hide();
     this.hud.hideBanner();
     this.hud.setPhase('game_over', { side: this.player.alive ? 'player' : 'enemy' });
-    const decision = this.evaluateOutcome();
-    this.outcome = decision.outcome ?? 'defeat';
+    this.outcome = decision.outcome;
     this.outcomeReason = decision.reason;
-    const focusTank = !this.enemy.alive ? this.enemy : this.player;
+    const focusTank = (!this.enemy.alive || (isScoredMode(this.mode) && this.outcome === 'victory'))
+      ? this.enemy : this.player;
     this.world.cameraRig.setDefeatFocus(focusTank.getDamageCenter());
     if (this.outcome === 'victory') this.audio.playVictory();
     else if (this.outcome === 'defeat') this.audio.playDefeat();
@@ -993,7 +1011,7 @@ export class Game {
     if (player > enemy) {
       return `Счёт ${player} : ${enemy} в вашу пользу. Все ${getMode(this.mode).volleys} залпов отыграны.`;
     }
-    return `Счёт ${enemy} : ${player} в пользу противника. Залпы отыграны, сектор потерян.`;
+    return `Счёт ${player} : ${enemy}. Победил противник. Залпы отыграны, сектор потерян.`;
   }
 
   /**

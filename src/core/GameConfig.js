@@ -203,7 +203,6 @@ export const MODES = Object.freeze({
     title: 'ДУЭЛЬ БРОНИ',
     short: 'ДУЭЛЬ',
     volleys: Infinity,
-    scoreDirectBonus: 1.25,
     tagline: 'Бой до полного уничтожения машины',
     rule: 'БРОНЯ РЕШАЕТ',
   }),
@@ -212,6 +211,7 @@ export const MODES = Object.freeze({
     title: '10 ЗАЛПОВ',
     short: 'ОЧКИ',
     volleys: 10,
+    preserveArmour: true,
     scoreDirectBonus: 1.25,
     tagline: 'Десять залпов, победа по очкам',
     rule: 'ОЧКИ РЕШАЮТ',
@@ -222,12 +222,13 @@ export const MODES = Object.freeze({
     short: 'ПОЛИГОН',
     volleys: Infinity,
     training: true,
+    preserveArmour: true,
     tagline: 'Все боеприпасы · стрельба по мишени',
     rule: 'СВОБОДНАЯ СТРЕЛЬБА',
   }),
 });
 
-export const MODE_ORDER = Object.freeze(['duel', 'classic', 'practice']);
+export const MODE_ORDER = Object.freeze(['classic', 'duel', 'practice']);
 
 // Firing solution overlay: how many trajectories / impact markers the pool
 // can draw at once. Scatter shells already needed six; staged weapons such as
@@ -313,4 +314,4 @@ export const HAND = Object.freeze({
   testSeed: 0x5eed10,
 });
 
-export const DEFAULT_MODE = 'duel';
+export const DEFAULT_MODE = 'classic';

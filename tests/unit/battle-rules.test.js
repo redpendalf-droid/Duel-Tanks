@@ -24,10 +24,15 @@ describe('scoreHit', () => {
     expect(scoreHit({ amount: 40, direct: false }, { scoreWeight: 1.5 })).toBe(60);
   });
 
-  it('never scores self-damage, misses or a missing payload', () => {
-    expect(scoreHit({ amount: 40, direct: true, self: true }, { scoreWeight: 2 })).toBe(0);
+  it('penalizes self-damage and ignores misses or a missing payload', () => {
+    expect(scoreHit({ amount: 40, direct: true, self: true }, { scoreWeight: 2 })).toBe(-100);
     expect(scoreHit({ amount: 0 }, { scoreWeight: 1 })).toBe(0);
     expect(scoreHit(null, { scoreWeight: 1 })).toBe(0);
+  });
+
+  it('applies the direct bonus once and preserves zero score weights', () => {
+    expect(scoreHit({ amount: 45, scoreBase: 36, direct: true }, { score: { weight: 1 } })).toBe(45);
+    expect(scoreHit({ amount: 45, scoreBase: 36, direct: true }, { score: { weight: 0 } })).toBe(0);
   });
 
   it('treats a missing weight as neutral', () => {
@@ -94,15 +99,17 @@ describe('resolveOutcome: classic mode', () => {
     expect(draw.reason).toBe(OUTCOME_REASON.points);
   });
 
-  it('lets destruction win the match before the volley limit', () => {
+  it('ignores armour status and compares signed scores only at the limit', () => {
     const decision = resolveOutcome({
       mode: 'classic',
       alive: alive(false, true),
       scores: { player: 99, enemy: 0 },
       volleysPlayed: 1,
     });
-    expect(decision.outcome).toBe(OUTCOME.defeat);
-    expect(decision.reason).toBe(OUTCOME_REASON.destroyed);
+    expect(decision.finished).toBe(false);
+    const finished = resolveOutcome({ scores: { player: -9, enemy: -13 }, volleysPlayed: MODES.classic.volleys });
+    expect(finished.outcome).toBe(OUTCOME.victory);
+    expect(finished.reason).toBe(OUTCOME_REASON.points);
   });
 });
 
@@ -112,12 +119,12 @@ describe('scoreVolley', () => {
   const hit = (tank, amount, direct = false) => ({ tank, amount, direct });
   const impact = (hits, ammo = { scoreWeight: 1 }) => ({ summary: { hits, ammo } });
 
-  it('scores the damage the owner dealt, never the damage it took', () => {
+  it('subtracts self-damage from the points earned against the opponent', () => {
     const result = {
       owner: player,
       impacts: [impact([hit(enemy, 40), hit(player, 12, true)])],
     };
-    expect(scoreVolley(result)).toBe(40);
+    expect(scoreVolley(result)).toBe(25);
   });
 
   it('adds up every impact of a clustered volley and weights the shell', () => {
@@ -158,7 +165,7 @@ describe('BattleRules helpers', () => {
   });
 
   it('falls back to the default mode for unknown ids', () => {
-    expect(getMode('nope')).toBe(MODES.duel);
+    expect(getMode('nope')).toBe(MODES.classic);
     expect(getMode('classic')).toBe(MODES.classic);
   });
 
