@@ -39,6 +39,9 @@ export const AMMO = Object.freeze({
     audioProfile: 'standard',
     trail: Object.freeze({ sampleThreshold: 1.1, smokeEvery: 0, flashScale: 1, shakeScale: 0.16 }),
     stats: Object.freeze({ damage: 36 }),
+    // Commander valuation. `role`/`preferWhen` are read by AIController, `cost`
+    // discounts the round by scarcity, `minTargetRatio` holds it for later.
+    ai: Object.freeze({ role: 'baseline', cost: 0, preferWhen: 'baseline', minTargetRatio: 0, baselineBonus: 1.2 }),
   }),
   heavy: Object.freeze({
     id: 'heavy',
@@ -63,6 +66,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'heavy',
     trail: Object.freeze({ sampleThreshold: 1.5, smokeEvery: 3, flashScale: 1.35, shakeScale: 0.26 }),
     stats: Object.freeze({ damage: 55 }),
+    ai: Object.freeze({ role: 'finisher', cost: 0.1, preferWhen: 'finisher', finishRatio: 0.42, finishBonus: 2.5 }),
   }),
   cluster: Object.freeze({
     id: 'cluster',
@@ -88,6 +92,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'cluster',
     trail: Object.freeze({ sampleThreshold: 1.1, smokeEvery: 0, flashScale: 0.9, shakeScale: 0.16 }),
     stats: Object.freeze({ damage: 40 }),
+    ai: Object.freeze({ role: 'area', cost: 0.07, preferWhen: 'area', finishRatio: 0.55, finishBonus: 2 }),
   }),
 
   /* ---------------------------------------------------------------- */
@@ -118,6 +123,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'ricochet',
     trail: Object.freeze({ sampleThreshold: 1.2, smokeEvery: 0, flashScale: 0.95, shakeScale: 0.15 }),
     stats: Object.freeze({ damage: 30 }),
+    ai: Object.freeze({ role: 'ranged', cost: 0.05, preferWhen: 'far' }),
   }),
   roller: Object.freeze({
     id: 'roller',
@@ -151,6 +157,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'heavy',
     trail: Object.freeze({ sampleThreshold: 0.9, smokeEvery: 0, flashScale: 0.85, shakeScale: 0.2 }),
     stats: Object.freeze({ damage: 34 }),
+    ai: Object.freeze({ role: 'ground', cost: 0.06, preferWhen: 'near' }),
   }),
   digger: Object.freeze({
     id: 'digger',
@@ -182,6 +189,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'heavy',
     trail: Object.freeze({ sampleThreshold: 1.4, smokeEvery: 4, flashScale: 1.15, shakeScale: 0.3 }),
     stats: Object.freeze({ damage: 42 }),
+    ai: Object.freeze({ role: 'trench', cost: 0.08, preferWhen: 'trench' }),
   }),
   /* ---------------------------------------------------------------- */
   /* Phase 5 weapons: builder, seeker, shrapnel, napalm, jumpjets     */
@@ -211,6 +219,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'heavy',
     trail: Object.freeze({ sampleThreshold: 1.3, smokeEvery: 3, flashScale: 0.7, shakeScale: 0.18 }),
     stats: Object.freeze({ damage: 9 }),
+    ai: Object.freeze({ role: 'cover', cost: 0.09, preferWhen: 'cover', minTargetRatio: 0.25 }),
   }),
   seeker: Object.freeze({
     id: 'seeker',
@@ -248,6 +257,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'seeker',
     trail: Object.freeze({ sampleThreshold: 0.8, smokeEvery: 0, flashScale: 0.9, shakeScale: 0.12 }),
     stats: Object.freeze({ damage: 34 }),
+    ai: Object.freeze({ role: 'ranged', cost: 0.08, preferWhen: 'far' }),
   }),
   shrapnel: Object.freeze({
     id: 'shrapnel',
@@ -268,29 +278,32 @@ export const AMMO = Object.freeze({
     shellColor: 0xff8fb0,
     uiColor: '#ffb3c7',
     ammoLimit: 2,
-    bombletCount: 5,
+    bombletCount: 3,
+    // Three submunitions, each opening into three more: a shotgun pattern that
+    // chips and blinds rather than one-shots. Per-fragment payload is small on
+    // purpose - twelve fragments all landing on a hull would otherwise delete it.
     stages: Object.freeze([
       Object.freeze({
-        count: 5,
-        spread: 2.6,
-        lift: 1.6,
-        fan: 2.4,
-        drift: 1.1,
+        count: 3,
+        spread: 3.2,
+        lift: 1.5,
+        fan: 2.3,
+        drift: 1.2,
         armTime: 0.22,
-        damageScale: 0.72,
-        radiusScale: 0.62,
+        damageScale: 0.42,
+        radiusScale: 0.72,
         craterScale: 0.3,
         trailColor: 0xffb3c7,
       }),
       Object.freeze({
         count: 3,
-        spread: 1.8,
-        lift: 1.1,
-        fan: 1.7,
-        drift: 0.7,
-        armTime: 0.34,
-        damageScale: 0.5,
-        radiusScale: 0.5,
+        spread: 2.4,
+        lift: 1.0,
+        fan: 1.9,
+        drift: 0.8,
+        armTime: 0.32,
+        damageScale: 0.26,
+        radiusScale: 0.56,
         craterScale: 0.2,
         trailColor: 0xffd0dd,
       }),
@@ -299,6 +312,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'cluster',
     trail: Object.freeze({ sampleThreshold: 1.1, smokeEvery: 0, flashScale: 0.8, shakeScale: 0.12 }),
     stats: Object.freeze({ damage: 26 }),
+    ai: Object.freeze({ role: 'area', cost: 0.12, preferWhen: 'area', finishRatio: 0.6, finishBonus: 1.5 }),
   }),
   napalm: Object.freeze({
     id: 'napalm',
@@ -331,6 +345,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'heavy',
     trail: Object.freeze({ sampleThreshold: 1.0, smokeEvery: 2, flashScale: 1.05, shakeScale: 0.22 }),
     stats: Object.freeze({ damage: 16 }),
+    ai: Object.freeze({ role: 'attrition', cost: 0.1, preferWhen: 'attrition', minTargetRatio: 0.3 }),
   }),
   jumpjets: Object.freeze({
     id: 'jumpjets',
@@ -356,6 +371,7 @@ export const AMMO = Object.freeze({
     audioProfile: 'jumpjets',
     trail: Object.freeze({ sampleThreshold: 1.15, smokeEvery: 3, flashScale: 1.2, shakeScale: 0.34 }),
     stats: Object.freeze({ damage: 8 }),
+    ai: Object.freeze({ role: 'mobility', cost: 0.1, preferWhen: 'mobility', minTargetRatio: 0.3 }),
   }),});
 
 export const AMMO_ORDER = Object.freeze([

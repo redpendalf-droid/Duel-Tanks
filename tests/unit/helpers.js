@@ -1,4 +1,6 @@
+import * as THREE from 'three';
 import { WORLD } from '../../src/core/GameConfig.js';
+import { directionFromAngles } from '../../src/gameplay/Ballistics.js';
 
 /**
  * Deterministic stand-in for the heightfield: a flat valley with a symmetric
@@ -74,8 +76,9 @@ export function createTank({
         max: { x: x + width / 2, y: height, z: z + width / 2 },
       };
     },
+    /** Real Vector3: CombatSystem measures distances with `distanceTo`. */
     getDamageCenter() {
-      return { x, y: height * 0.5, z };
+      return new THREE.Vector3(x, height * 0.5, z);
     },
     getHealthRatio() {
       return Math.max(0, Math.min(1, this.health / this.maxHealth));
@@ -98,6 +101,15 @@ export function createTank({
         this.inventory[ammoId] = Math.max(0, (this.inventory[ammoId] ?? 0) - 1);
       }
     },
+    /** Muzzle start point, mirroring Tank.getMuzzleState closely enough for AI tests. */
+    getMuzzleState() {
+      // directionFromAngles owns the degree->radian conversion.
+      return {
+        origin: { x, y: height + 0.6, z },
+        direction: directionFromAngles(this.aim.elevation, this.aim.azimuth, 1),
+      };
+    },
+
     setAim(elevation, azimuth = 0) {
       this.aim.elevation = elevation;
       this.aim.azimuth = azimuth;

@@ -166,6 +166,37 @@ export const MODE_ORDER = Object.freeze(['duel', 'classic']);
 // Firing solution overlay: how many trajectories / impact markers the pool
 // can draw at once. Scatter shells already needed six; staged weapons such as
 // shrapnel need one line per fragment of every generation (1 + 5 + 15).
+/**
+ * Opposing commander search. The commander never spends more than
+ * `planBudgetMs` in a single call: it widens the net during the first frame
+ * and keeps narrowing it across the aim animation, so the gunner sees a
+ * gradually tightening solution instead of a frozen frame.
+ */
+export const AI = Object.freeze({
+  planBudgetMs: 6,
+  resumeBudgetMs: 4,
+  cacheLimit: 512,
+  // Pass 1: a wide, cheap net over every usable round in the hand.
+  coarseElevations: [14, 26, 38, 50, 62, 76],
+  coarsePowers: [56, 68, 80, 92],
+  coarseSample: 12,
+  // Pass 2: only the most promising rounds get a local sweep.
+  refineWeapons: 3,
+  refineElevation: 7,
+  refineElevationStep: 2,
+  refinePower: 8,
+  refinePowerStep: 2.6,
+  refineSample: 5,
+  // Pass 3: the winner gets a micro-grid for a precise impact.
+  polishElevation: 2,
+  polishElevationStep: 1,
+  polishPower: 3,
+  polishPowerStep: 1,
+  polishSample: 2,
+  // Sanity cap on how many rounds one commander is willing to price.
+  maxWeapons: 12,
+});
+
 export const PREVIEW = Object.freeze({
   pathPool: 24,
   markerPool: 24,

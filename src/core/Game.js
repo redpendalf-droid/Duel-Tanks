@@ -506,17 +506,41 @@ export class Game {
         plan.ammoId = 'standard';
         plan.ammo = AMMO.standard;
       }
-      this.enemyPlan = plan;
-      this.enemy.setAim(plan.elevation, plan.azimuth, false);
-      const ammo = getAmmo(plan.ammoId);
-      this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
-      this.hud.log(`ПРОТИВНИК: ЗАРЯЖАЕТ ${ammo.code}`, 'danger');
-      this.hud.setPhase('enemy_aiming', {
-        side: 'enemy',
-        sub: `ОРУДИЕ НАВОДИТСЯ · ${ammo.code}`,
-      });
+      this.adoptEnemyPlan(plan);
+      // The commander never spends more than a slice of a frame solving: if its
+      // search was cut short, it keeps narrowing the solution while the gun is
+      // traversing, so eleven weapons cannot stall the battle.
+      if (plan.truncated) this.schedule(0, () => this.resumeEnemyPlan());
       this.schedule(TURN.aiAimDuration / 1000, () => this.fireEnemy());
     });
+  }
+
+  /** Applies a commander plan to the gun and the HUD. */
+  adoptEnemyPlan(plan) {
+    const changed = this.enemyPlan?.ammoId !== plan.ammoId;
+    this.enemyPlan = plan;
+    this.enemy.setAim(plan.elevation, plan.azimuth, false);
+    if (!changed) return;
+    const ammo = getAmmo(plan.ammoId);
+    this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+    this.hud.log(`ПРОТИВНИК: ЗАРЯЖАЕТ ${ammo.code}`, 'danger');
+    this.hud.setPhase('enemy_aiming', {
+      side: 'enemy',
+      sub: `ОРУДИЕ НАВОДИТСЯ · ${ammo.code}`,
+    });
+  }
+
+  /** One more slice of the commander's search, on a later frame. */
+  resumeEnemyPlan() {
+    if (this.state !== 'enemy_aiming' || !this.enemy.alive) return;
+    const refined = this.ai.resumePlanning();
+    if (!refined) return;
+    if (!this.enemy.canUseAmmo(refined.ammoId)) {
+      refined.ammoId = 'standard';
+      refined.ammo = AMMO.standard;
+    }
+    this.adoptEnemyPlan(refined);
+    if (refined.truncated) this.schedule(0, () => this.resumeEnemyPlan());
   }
 
   fireEnemy() {
