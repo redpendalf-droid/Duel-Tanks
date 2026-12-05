@@ -13,6 +13,8 @@
  *   scoreWeight – points multiplier in the classic "10 volleys" mode.
  *   ammoLimit   – rounds per hand; Infinity means the shell never runs out.
  */
+import { HAND } from '../core/GameConfig.js';
+
 export const AMMO = Object.freeze({
   standard: Object.freeze({
     id: 'standard',
@@ -91,6 +93,23 @@ export const AMMO = Object.freeze({
 
 export const AMMO_ORDER = Object.freeze(['standard', 'heavy', 'cluster']);
 
+/** Everything that may show up in a hand. Grows with every new weapon. */
+export const HAND_POOL = Object.freeze(
+  [
+    'standard',
+    'heavy',
+    'cluster',
+    'ricochet',
+    'roller',
+    'digger',
+    'builder',
+    'seeker',
+    'shrapnel',
+    'napalm',
+    'jumpjets',
+  ].filter((id) => Object.prototype.hasOwnProperty.call(AMMO, id)),
+);
+
 export const AMMO_LIST = AMMO_ORDER.map((id) => AMMO[id]);
 
 /** Fresh inventory for the given shell ids, keyed by id as `Tank` expects. */
@@ -98,6 +117,40 @@ export function createAmmoInventory(ids = AMMO_ORDER) {
   const inventory = {};
   for (const id of ids) inventory[id] = getAmmo(id).ammoLimit;
   return inventory;
+}
+
+/**
+ * Deals one hand from a shared RNG stream: Fisher-Yates shuffle, then take the
+ * first `size` ids. Deterministic for a given rng, so a fixed seed always
+ * produces the same loadout for both crews.
+ *
+ * @returns {{ids: string[], inventory: Record<string, number>}}
+ */
+export function dealHand(rng, { size = HAND.size, pool = HAND_POOL, reserves = null } = {}) {
+  const bag = [...pool];
+  for (let i = bag.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [bag[i], bag[j]] = [bag[j], bag[i]];
+  }
+  const ids = [];
+  const inventory = {};
+  for (const id of bag) {
+    if (ids.length >= size) break;
+    if (id in inventory) continue;
+    ids.push(id);
+    inventory[id] = reserves?.[id] ?? getAmmo(id).ammoLimit;
+  }
+  // A hand that is already spent cannot fight: keep one unlimited shell.
+  if (!ids.some((id) => inventory[id] === Infinity)) {
+    ids.unshift('standard');
+    inventory.standard = Infinity;
+  }
+  return { ids, inventory };
+}
+
+/** True while the hand still holds at least one usable round. */
+export function handHasRounds(inventory) {
+  return Object.values(inventory ?? {}).some((count) => count > 0);
 }
 
 export function powerToSpeed(power, ammo, config) {

@@ -32,12 +32,9 @@ export class PlayerController {
         if (this.canMove?.()) this.actions.moveStep(code === 'ArrowRight' ? 1 : -1);
       } else if (code === 'Space' || code === 'Enter') {
         this.actions.fire();
-      } else if (code === 'Digit1') {
-        this.actions.selectAmmo('standard');
-      } else if (code === 'Digit2') {
-        this.actions.selectAmmo('heavy');
-      } else if (code === 'Digit3') {
-        this.actions.selectAmmo('cluster');
+      } else if (/^Digit[1-9]$/.test(code)) {
+        // Slots follow the dealt hand, so the mapping lives in Game.
+        this.actions.selectAmmoSlot(Number(code.slice(5)) - 1);
       }
     };
 

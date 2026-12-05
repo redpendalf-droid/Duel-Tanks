@@ -1,8 +1,18 @@
 import * as THREE from 'three';
-import { BALLISTICS, COMBAT, DEFAULT_MODE, IDENTITIES, MODES, MOVE, TURN, WORLD } from './GameConfig.js';
-import { clamp } from './MathUtils.js';
+import {
+  BALLISTICS,
+  COMBAT,
+  DEFAULT_MODE,
+  HAND,
+  IDENTITIES,
+  MODES,
+  MOVE,
+  TURN,
+  WORLD,
+} from './GameConfig.js';
+import { clamp, mulberry32 } from './MathUtils.js';
 import { EventBus } from './EventBus.js';
-import { AMMO, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
+import { AMMO, dealHand, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
 import { simulateShot } from '../gameplay/Ballistics.js';
 import {
   OUTCOME_REASON,
@@ -116,6 +126,15 @@ export class Game {
     this.timeScale = this.testMode ? 2.5 : 1;
     this.delayScale = this.testMode ? TURN.testDelayScale : 1;
 
+    // One RNG stream owns every deal of the match: the seed is either fixed
+    // (?test=1) or taken from the clock, so a battle stays reproducible only on
+    // purpose. Both crews draw from the same stream, one hand after another.
+    this.handSeed = 0;
+    this.handRng = mulberry32(0);
+    this.reseedHands();
+    this.playerHand = [];
+    this.enemyHand = [];
+
     this.hud = new HUD({
       root: uiRoot,
       bus: this.bus,
@@ -131,6 +150,7 @@ export class Game {
         moveStep: (direction) => this.movePlayer(direction),
         readyToFire: () => this.finishMovePhase(),
         setMode: (modeId) => this.setMode(modeId),
+        acceptShop: () => this.acceptShop(),
         toggleMute: (muted) => this.audio.setMuted(muted),
       },
       projectToScreen: (point) => this.projectToScreen(point),
@@ -140,6 +160,7 @@ export class Game {
       actions: {
         fire: () => this.firePlayer(),
         selectAmmo: (id) => this.selectAmmo(id),
+        selectAmmoSlot: (index) => this.selectAmmoSlot(index),
         adjust: (delta) => this.adjustControls(delta),
         moveStep: (direction) => this.movePlayer(direction),
         readyToFire: () => this.finishMovePhase(),
@@ -157,6 +178,7 @@ export class Game {
 
     this.hud.setMuted(this.audio.muted);
     this.hud.setPhase('menu', { side: 'player', busy: false });
+    this.hud.setHand(this.playerHand, this.player.inventory);
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
     this.syncMode();
@@ -183,6 +205,7 @@ export class Game {
   overlaysClosed() {
     return (
       !this.hud.startVisible &&
+      !this.hud.shopVisible &&
       !this.hud.helpModal.classList.contains('is-visible') &&
       !this.hud.resultScreen.classList.contains('is-visible')
     );
@@ -223,10 +246,46 @@ export class Game {
     // that has already been launched.
     if (this.state !== 'menu' && this.state !== 'game_over') return;
     this.audio.unlock();
-    this.beginBattle();
+    this.beginBattle({ withShop: true });
   }
 
-  beginBattle() {
+  /** Draws a fresh hand stream; both crews drink from it. */
+  reseedHands(seed = null) {
+    this.handSeed = seed ?? (this.testMode ? HAND.testSeed : (Date.now() & 0x7fffffff) >>> 0);
+    this.handRng = mulberry32(this.handSeed);
+    return this.handSeed;
+  }
+
+  /**
+   * Deals a hand to both crews and installs the loadout in the tanks. The
+   * player always keeps a usable selection, so a battle never starts empty.
+   */
+  dealHands() {
+    const player = dealHand(this.handRng);
+    const enemy = dealHand(this.handRng);
+    this.playerHand = player.ids;
+    this.enemyHand = enemy.ids;
+    this.player.setHand(player.ids, player.inventory);
+    this.enemy.setHand(enemy.ids, enemy.inventory);
+    this.selectedAmmo = this.playerHand.find((id) => this.player.canUseAmmo(id)) ?? this.playerHand[0];
+    this.hud.setHand(this.playerHand, this.player.inventory);
+    return { player: this.playerHand, enemy: this.enemyHand };
+  }
+
+  /**
+   * The Weapon Shop stands between the menu and the first turn: both hands are
+   * inspected there, and the battle begins once the player accepts them.
+   */
+  acceptShop() {
+    if (this.state !== 'shop') return;
+    this.audio.unlock();
+    this.audio.playUi();
+    this.hud.hideShop();
+    this.hud.log('АРСЕНАЛ ПРИНЯТ', 'player');
+    this.startPlayerTurn(true);
+  }
+
+  beginBattle({ withShop = false } = {}) {
     // Leave the terminal state before startPlayerTurn(): its game-over guard
     // would otherwise soft-lock every restart from the result screen.
     this.state = 'menu';
@@ -244,6 +303,7 @@ export class Game {
     this.scores = { player: 0, enemy: 0 };
     this.activeSide = 'player';
     this.outcome = null;
+    if (withShop) this.reseedHands();
     this.outcomeReason = null;
     this.stats = this.createStats();
     this.playerAim = {
@@ -261,17 +321,29 @@ export class Game {
     this.predictionDirty = true;
     this.hud.reset();
     this.hud.setMuted(this.audio.muted);
+    this.dealHands();
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
     this.syncMode();
     this.world.cameraRig.reset();
+    if (withShop) {
+      this.state = 'shop';
+      this.hud.showShop({
+        seed: this.handSeed,
+        player: { title: 'ВАШ ЭКИПАЖ', ids: this.playerHand, inventory: this.player.inventory },
+        enemy: { title: 'ЭКИПАЖ ЦЕРБЕРА', ids: this.enemyHand, inventory: this.enemy.inventory },
+        mode: getMode(this.mode),
+      });
+      this.hud.setPhase('shop', { side: 'player', busy: false });
+      return;
+    }
     this.startPlayerTurn(true);
   }
 
   restartBattle() {
     this.audio.unlock();
     this.audio.playUi();
-    this.beginBattle();
+    this.beginBattle({ withShop: true });
   }
 
   startPlayerTurn(initial = false) {
@@ -521,7 +593,8 @@ export class Game {
     this.world.cameraRig.addShake(solution.ammo.trail?.shakeScale ?? 0.16);
     this.audio.playShot(solution.ammo, isPlayer ? -0.28 : 0.28);
     this.state = isPlayer ? 'player_firing' : 'enemy_firing';
-    this.hud.setPhase(this.state, { side: isPlayer ? 'player' : 'enemy' });
+    // The shop is a menu-like pause and has no phase of its own in the HUD.
+    this.hud.setPhase(this.state === 'shop' ? 'menu' : this.state, { side: isPlayer ? 'player' : 'enemy' });
 
     this.currentVolley = this.projectiles.launch({
       shot: solution.shot,
@@ -765,11 +838,29 @@ export class Game {
     return `Счёт ${enemy} : ${player} в пользу противника. Залпы отыграны, сектор потерян.`;
   }
 
+  /**
+   * Keeps a usable shell selected: falls back to another slot of the hand and,
+   * once the hand is spent for good, asks the arsenal for a new one.
+   */
   ensureSelectedAmmo() {
-    if (!this.player.canUseAmmo(this.selectedAmmo)) this.selectedAmmo = 'standard';
-    if (!this.player.canUseAmmo(this.selectedAmmo)) {
-      this.selectedAmmo = Object.keys(this.player.inventory).find((id) => this.player.inventory[id] > 0) ?? 'standard';
+    if (this.player.canUseAmmo(this.selectedAmmo)) return;
+    const next = this.playerHand.find((id) => this.player.canUseAmmo(id));
+    if (next) {
+      this.selectedAmmo = next;
+      return;
     }
+    this.redealHand();
+  }
+
+  /** Replaces a spent hand with a fresh deal from the same stream. */
+  redealHand() {
+    const hand = dealHand(this.handRng);
+    this.playerHand = hand.ids;
+    this.player.setHand(hand.ids, hand.inventory);
+    this.selectedAmmo = this.playerHand.find((id) => this.player.canUseAmmo(id)) ?? this.playerHand[0];
+    this.hud.setHand(this.playerHand, this.player.inventory);
+    this.predictionDirty = true;
+    this.hud.log('НОВАЯ РУКА ВЫДАНА', 'player');
   }
 
   setControl(key, value) {
@@ -812,9 +903,17 @@ export class Game {
     this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
   }
 
+  /** Hot key 1..9 selects a slot of the current hand. */
+  selectAmmoSlot(index) {
+    const id = this.playerHand[index];
+    if (!id) return;
+    this.selectAmmo(id);
+  }
+
   selectAmmo(id) {
     if (!this.canPlayerAdjust()) return;
     if (!AMMO[id]) return;
+    if (!(id in this.player.inventory)) return;
     if (!this.player.canUseAmmo(id)) {
       this.hud.log('БОЕКОМПЛЕКТ ИСЧЕРПАН', 'danger');
       return;
@@ -1108,6 +1207,9 @@ export class Game {
           }
         : null,
       stats: { ...this.stats },
+      handSeed: this.handSeed,
+      hand: [...this.playerHand],
+      enemyHand: [...this.enemyHand],
       hasActiveProjectiles: this.projectiles.getActiveCount() > 0,
     };
   }

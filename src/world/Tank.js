@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BALLISTICS, COMBAT, MOVE, WORLD } from '../core/GameConfig.js';
 import { clamp, damp, lerp, smoothstep } from '../core/MathUtils.js';
-import { createAmmoInventory } from '../gameplay/AmmoCatalog.js';
+import { AMMO_ORDER, createAmmoInventory } from '../gameplay/AmmoCatalog.js';
 import { canStep, canStepTo, stepOptions, stepTarget } from '../gameplay/Movement.js';
 import { buildTankModel } from './TankModel.js';
 
@@ -37,6 +37,8 @@ export class Tank {
     this.health = initialHealth;
     this.alive = true;
     this.active = false;
+    // Legacy default loadout: the battle replaces it with a dealt hand.
+    this.hand = [...AMMO_ORDER];
     this.inventory = createAmmoInventory();
     this.aim = {
       elevation: BALLISTICS.initialElevation,
@@ -275,6 +277,17 @@ export class Tank {
     return clamp(this.health / this.maxHealth, 0, 1);
   }
 
+  /** Installs a dealt hand: ordered slots plus the per-slot round count. */
+  setHand(ids, inventory = null) {
+    this.hand = [...ids];
+    this.inventory = inventory ? { ...inventory } : createAmmoInventory(ids);
+  }
+
+  /** Replaces the loadout without touching the slot order. */
+  setInventory(inventory) {
+    this.inventory = { ...inventory };
+  }
+
   canUseAmmo(id) {
     return (this.inventory[id] ?? 0) > 0;
   }
@@ -306,6 +319,7 @@ export class Tank {
     this.alive = true;
     this.deathTime = 0;
     this.recoil = 0;
+    this.hand = [...AMMO_ORDER];
     this.inventory = createAmmoInventory();
     this.beginTurnMove();
     this.model.position.x = this.spawn.x;

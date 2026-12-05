@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { BALLISTICS } from '../../src/core/GameConfig.js';
+import { BALLISTICS, HAND } from '../../src/core/GameConfig.js';
+import { mulberry32 } from '../../src/core/MathUtils.js';
 import {
   AMMO,
   AMMO_LIST,
   AMMO_ORDER,
+  HAND_POOL,
   createAmmoInventory,
+  dealHand,
   getAmmo,
+  handHasRounds,
   powerToSpeed,
 } from '../../src/gameplay/AmmoCatalog.js';
 
@@ -104,5 +108,52 @@ describe('ammo catalog', () => {
     expect(powerToSpeed(999, AMMO.standard, BALLISTICS)).toBe(
       powerToSpeed(BALLISTICS.maxPower, AMMO.standard, BALLISTICS),
     );
+  });
+});
+describe('weapon hand', () => {
+  it('deals the configured number of distinct slots from the pool', () => {
+    const hand = dealHand(mulberry32(HAND.testSeed));
+    expect(hand.ids.length).toBeGreaterThanOrEqual(2);
+    expect(hand.ids.length).toBeLessThanOrEqual(HAND.size + 1);
+    expect(new Set(hand.ids).size).toBe(hand.ids.length);
+    for (const id of hand.ids) {
+      expect(HAND_POOL).toContain(id);
+      expect(hand.inventory[id]).toBe(AMMO[id].ammoLimit);
+    }
+    // A crew must always keep one shell it cannot run out of.
+    expect(hand.ids.some((id) => hand.inventory[id] === Infinity)).toBe(true);
+  });
+
+  it('is deterministic for a seeded stream and varies across seeds', () => {
+    const first = dealHand(mulberry32(1337));
+    const second = dealHand(mulberry32(1337));
+    expect(second.ids).toEqual(first.ids);
+    expect(second.inventory).toEqual(first.inventory);
+
+    const hands = new Set();
+    for (let seed = 0; seed < 24; seed += 1) hands.add(dealHand(mulberry32(seed)).ids.join(','));
+    expect(hands.size).toBeGreaterThan(1);
+  });
+
+  it('keeps drawing new hands from a single stream', () => {
+    const rng = mulberry32(HAND.testSeed);
+    const hands = [dealHand(rng), dealHand(rng), dealHand(rng)];
+    for (const hand of hands) expect(hand.ids.length).toBeGreaterThan(0);
+    expect(new Set(hands.map((hand) => hand.ids.join(','))).size).toBeGreaterThan(1);
+  });
+
+  it('never deals more slots than the pool can offer', () => {
+    const hand = dealHand(mulberry32(7), { size: 4, pool: ['heavy', 'cluster'] });
+    expect([...hand.ids].sort()).toEqual(['cluster', 'heavy', 'standard']);
+    expect(hand.inventory.standard).toBe(Infinity);
+  });
+
+  it('reports an empty hand so the arsenal can redeal', () => {
+    const hand = dealHand(mulberry32(HAND.testSeed));
+    const spent = Object.fromEntries(Object.keys(hand.inventory).map((id) => [id, 0]));
+    expect(handHasRounds(hand.inventory)).toBe(true);
+    expect(handHasRounds(spent)).toBe(false);
+    expect(handHasRounds({})).toBe(false);
+    expect(handHasRounds(undefined)).toBe(false);
   });
 });

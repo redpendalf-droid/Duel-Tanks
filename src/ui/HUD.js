@@ -1,4 +1,4 @@
-import { AMMO_LIST } from '../gameplay/AmmoCatalog.js';
+import { getAmmo } from '../gameplay/AmmoCatalog.js';
 import { MODES, MODE_ORDER } from '../core/GameConfig.js';
 import { formatNumber } from '../core/MathUtils.js';
 import './styles/hud.css';
@@ -15,11 +15,16 @@ const ICONS = {
   shield: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7 3v6c0 4.3-2.8 7.4-7 9-4.2-1.6-7-4.7-7-9V6l7-3Z"/><path d="m8.8 12 2.1 2.1 4.4-4.4"/></svg>`,
 };
 
-function ammoCard(ammo, index) {
-  const count = ammo.ammoLimit === Infinity ? '∞' : ammo.ammoLimit;
+function slotLabel(index) {
+  return String(index + 1).padStart(2, '0');
+}
+
+function ammoCard(ammo, index, inventory) {
+  const rounds = inventory?.[ammo.id] ?? ammo.ammoLimit;
+  const count = rounds === Infinity ? '∞' : rounds;
   return `
     <button class="ammo-card" type="button" data-ammo="${ammo.id}" style="--ammo-accent:${ammo.uiColor}; --ammo-order:${index}" aria-pressed="false">
-      <span class="ammo-card__index">0${index + 1}</span>
+      <span class="ammo-card__index">${slotLabel(index)}</span>
       <span class="ammo-card__code">${ammo.code}</span>
       <span class="ammo-card__name">${ammo.name}</span>
       <span class="ammo-card__count" data-count>${count}</span>
@@ -27,6 +32,20 @@ function ammoCard(ammo, index) {
       <span class="ammo-card__meter"><i style="width:${ammo.stats.damage}%"></i></span>
       <span class="ammo-card__foot"><span>УРОН</span><b>${ammo.stats.damage}</b></span>
     </button>`;
+}
+
+function shopCard(ammo, index, inventory) {
+  const rounds = inventory?.[ammo.id] ?? ammo.ammoLimit;
+  return `
+    <article class="shop-card" style="--ammo-accent:${ammo.uiColor}" data-shop-ammo="${ammo.id}">
+      <header><span class="shop-card__slot">${slotLabel(index)}</span><span class="shop-card__code">${ammo.code}</span></header>
+      <b class="shop-card__name">${ammo.name}</b>
+      <p class="shop-card__description">${ammo.description}</p>
+      <footer>
+        <span class="shop-card__rounds">${rounds === Infinity ? '∞ ЗАРЯДОВ' : `ЗАРЯДОВ · ${rounds}`}</span>
+        <span class="shop-card__damage">УРОН ${ammo.stats.damage}</span>
+      </footer>
+    </article>`;
 }
 
 function healthBar(side) {
@@ -78,6 +97,8 @@ export class HUD {
     this.bannerTimer = null;
     this.logTimer = null;
     this.startVisible = true;
+    this.shopVisible = false;
+    this.hand = [];
     this.muted = false;
     this.currentAmmo = 'standard';
     this.phase = 'menu';
@@ -122,9 +143,7 @@ export class HUD {
           <span class="command-deck__corner command-deck__corner--br"></span>
           <div class="ammo-panel">
             <div class="panel-heading"><span>БОЕКОМПЛЕКТ</span><small>ВЫБОР СНАРЯДА</small></div>
-            <div class="ammo-list" role="group" aria-label="Выбор боеприпаса">
-              ${AMMO_LIST.map(ammoCard).join('')}
-            </div>
+            <div class="ammo-list" role="group" aria-label="Выбор боеприпаса" id="ammo-list"></div>
             <div class="move-panel" id="move-panel" data-active="false">
               <div class="move-panel__head">
                 <span>МАНЕВР</span>
@@ -320,6 +339,32 @@ export class HUD {
         </div>
       </section>
 
+      <section class="shop-screen" id="shop-screen" aria-hidden="true">
+        <div class="shop-screen__backdrop"></div>
+        <div class="shop-screen__panel">
+          <span class="shop-screen__eyebrow">АРСЕНАЛ · РАЗДАЧА ОРУЖИЯ</span>
+          <h2 class="shop-screen__title">ВАША РУКА</h2>
+          <p class="shop-screen__sub" id="shop-sub">Четыре оружия на один бой. Конечные заряды тратятся, и опустевшую руку арсенал заменяет новой.</p>
+          <div class="shop-screen__hands">
+            <div class="shop-hand shop-hand--player">
+              <div class="shop-hand__head"><span id="shop-player-title">ВАШ ЭКИПАЖ</span><b id="shop-player-seed">СИД 0000</b></div>
+              <div class="shop-hand__list" id="shop-player-list"></div>
+            </div>
+            <div class="shop-hand shop-hand--enemy">
+              <div class="shop-hand__head"><span id="shop-enemy-title">ЭКИПАЖ ЦЕРБЕРА</span><b>РАЗВЕДКА</b></div>
+              <div class="shop-hand__list" id="shop-enemy-list"></div>
+            </div>
+          </div>
+          <div class="shop-screen__actions">
+            <button class="start-button" type="button" id="shop-accept">
+              <span class="start-button__icon">${ICONS.shield}</span>
+              <span><b>ПРИНЯТЬ РУКУ</b><small>И НАЧАТЬ БОЙ</small></span>
+              <span class="start-button__key">ENTER</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
       <section class="help-modal" id="help-modal" aria-hidden="true">
         <div class="help-modal__backdrop" data-close-help></div>
         <div class="help-modal__panel">
@@ -329,14 +374,14 @@ export class HUD {
             <div><kbd>W</kbd><kbd>S</kbd><span>Угол возвышения</span></div>
             <div><kbd>Q</kbd><kbd>E</kbd><span>Мощность выстрела</span></div>
             <div><kbd>A</kbd><kbd>D</kbd><span>Азимут / горизонт</span></div>
-            <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>Тип боеприпаса</span></div>
+            <div><kbd>1</kbd>…<kbd>4</kbd><span>Слот руки оружия</span></div>
             <div><kbd>←</kbd><kbd>→</kbd><span>Манёвр: шаг назад / вперёд</span></div>
             <div><kbd>ПРОБЕЛ</kbd><span>К прицелу, затем залп</span></div>
             <div><kbd>ESC</kbd><span>Закрыть окно</span></div>
           </div>
           <div class="help-notes">
             <p><b>БАЛЛИСТИКА.</b> Снаряд летит по физической дуге. Чем выше мощность, тем дальше залп. Высокие углы позволяют перебросить снаряд через хребет.</p>
-            <p><b>БОЕПРИПАСЫ.</b> Тяжёлый фугас даёт большую воронку и урон по площади. Кассетный снаряд раскрывается в апогее на пять суббоеприпасов.</p>
+            <p><b>БОЕПРИПАСЫ.</b> Перед боем арсенал выдаёт руку из четырёх оружий: обычный снаряд бесконечен, остальное конечно. Тяжёлый фугас даёт большую воронку, кассетный раскрывается в апогее.</p>
             <p><b>РЕЛЬЕФ.</b> Воронки меняют ландшафт и влияют на последующие выстрелы. Наведите курсор на дугу прогноза, чтобы оценить решение.</p>
             <p><b>МАНЁВР.</b> Ход начинается с манёвра: у экипажа есть несколько шагов, чтобы сменить позицию. Крутой подъём, обрыв или воронка шаг отменяют, а стрельба открывается только после остановки — сначала «К ПРИЦЕЛУ», затем залп.</p>
           </div>
@@ -348,6 +393,7 @@ export class HUD {
     this.hud = this.q('#hud');
     this.startScreen = this.q('#start-screen');
     this.resultScreen = this.q('#result-screen');
+    this.shopScreen = this.q('#shop-screen');
     this.helpModal = this.q('#help-modal');
     this.turnRibbon = this.q('#turn-ribbon');
     this.banner = this.q('#banner');
@@ -376,6 +422,7 @@ export class HUD {
 
   bind() {
     this.q('#start-button').addEventListener('click', () => this.actions.start());
+    this.q('#shop-accept').addEventListener('click', () => this.acceptShop());
     this.q('#fire-button').addEventListener('click', () => this.actions.fire());
     this.q('#result-restart').addEventListener('click', () => this.actions.restart());
     this.q('#result-dismiss').addEventListener('click', () => this.hideResult(true));
@@ -392,12 +439,7 @@ export class HUD {
       button.addEventListener('click', () => this.closeHelp());
     });
 
-    this.root.querySelectorAll('[data-ammo]').forEach((button) => {
-      button.addEventListener('click', () => {
-        if (button.disabled) return;
-        this.actions.selectAmmo(button.dataset.ammo);
-      });
-    });
+    this.bindAmmoCards();
 
     this.root.querySelectorAll('[data-move]').forEach((button) => {
       button.addEventListener('click', () => {
@@ -429,6 +471,14 @@ export class HUD {
     window.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.helpModal.classList.contains('is-visible')) {
         this.closeHelp();
+        return;
+      }
+      // The shop swallows Esc and Enter: the hand has to be accepted, or the
+      // battle would sit behind an invisible overlay forever.
+      if ((event.key === 'Escape' || event.key === 'Enter') && this.shopVisible) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.acceptShop();
         return;
       }
       // Enter belongs to the start button while the menu is up; any other
@@ -491,6 +541,62 @@ export class HUD {
   setTurn(turn, side) {
     this.q('#turn-number').textContent = String(turn).padStart(2, '0');
     this.turnRibbon.dataset.side = side;
+  }
+
+  /** (Re)binds the ammunition cards: the list is rebuilt for every hand. */
+  bindAmmoCards() {
+    this.root.querySelectorAll('[data-ammo]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.disabled) return;
+        this.actions.selectAmmo(button.dataset.ammo);
+      });
+    });
+  }
+
+  /**
+   * Rebuilds the command deck from the dealt hand: slot count, codes, damage
+   * meters and counters all follow the loadout instead of a fixed arsenal.
+   */
+  setHand(ids = [], inventory = {}) {
+    this.hand = [...ids];
+    this.q('#ammo-list').innerHTML = this.hand
+      .map((id, index) => ammoCard(getAmmo(id), index, inventory))
+      .join('');
+    this.bindAmmoCards();
+    if (this.currentAmmo) this.setAmmo(inventory, this.currentAmmo);
+  }
+
+  /** Weapon Shop: both hands, the protocol in play and the seed of the deal. */
+  showShop({ seed = 0, player = null, enemy = null, mode = null } = {}) {
+    const fill = (hand, titleId, listId) => {
+      if (!hand) return;
+      this.q(titleId).textContent = hand.title;
+      this.q(listId).innerHTML = hand.ids
+        .map((id, index) => shopCard(getAmmo(id), index, hand.inventory))
+        .join('');
+    };
+    fill(player, '#shop-player-title', '#shop-player-list');
+    fill(enemy, '#shop-enemy-title', '#shop-enemy-list');
+    this.q('#shop-player-seed').textContent = `СИД ${String(seed).padStart(4, '0')}`;
+    const spec = mode?.title ? `${mode.title} · ${mode.tagline}. ` : '';
+    this.q('#shop-sub').textContent =
+      `${spec}Четыре оружия на бой: конечные заряды тратятся, и опустевшую руку арсенал заменяет новой.`;
+    this.shopVisible = true;
+    this.shopScreen.classList.add('is-visible');
+    this.shopScreen.setAttribute('aria-hidden', 'false');
+    this.q('#shop-accept').focus();
+  }
+
+  hideShop() {
+    this.shopVisible = false;
+    this.shopScreen.classList.remove('is-visible');
+    this.shopScreen.setAttribute('aria-hidden', 'true');
+  }
+
+  /** Accepting the hand is the only way out of the shop. */
+  acceptShop() {
+    this.hideShop();
+    this.actions.acceptShop();
   }
 
   /**
@@ -607,7 +713,7 @@ export class HUD {
       const phase = this.hud.dataset.phase;
       button.disabled = (phase !== 'player_aim' && phase !== 'player_move') || count <= 0;
     });
-    const ammo = AMMO_LIST.find((entry) => entry.id === selectedId) ?? AMMO_LIST[0];
+    const ammo = getAmmo(selectedId);
     this.q('#ammo-code').textContent = ammo.code;
     this.q('#ammo-name').textContent = ammo.name;
     this.q('#ammo-description').textContent = ammo.description;
@@ -899,6 +1005,7 @@ export class HUD {
   reset() {
     this.hideStart();
     this.hideResult();
+    this.hideShop();
     this.hideBanner();
     this.closeHelp();
     this.setMoveState();

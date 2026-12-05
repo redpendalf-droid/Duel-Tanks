@@ -155,4 +155,15 @@ export const MODES = Object.freeze({
 
 export const MODE_ORDER = Object.freeze(['duel', 'classic']);
 
+/**
+ * Weapon hand dealt before every battle, Pocket Tanks style: a small random
+ * loadout instead of a fixed arsenal. Finite rounds are spent for good, so a
+ * hand that runs dry is replaced by a fresh one.
+ */
+export const HAND = Object.freeze({
+  size: 4,
+  /* Seed used while ?test=1 is set, so runs stay reproducible. */
+  testSeed: 0x5eed10,
+});
+
 export const DEFAULT_MODE = 'duel';

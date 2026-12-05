@@ -89,6 +89,7 @@ input:focus-visible {
 .ui-layer input,
 .ui-layer .start-screen,
 .ui-layer .result-screen,
+.ui-layer .shop-screen,
 .ui-layer .help-modal {
   pointer-events: auto;
 }

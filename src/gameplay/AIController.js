@@ -174,14 +174,19 @@ export class AIController {
     return best;
   }
 
+  /** Shells this crew may actually fire: its dealt hand, in slot order. */
+  availableAmmo() {
+    const hand = this.shooter.hand?.length ? this.shooter.hand : AMMO_ORDER;
+    return hand.filter((id) => this.shooter.canUseAmmo(id));
+  }
+
   planShot() {
     this.thinking = true;
     const previousElevation = this.shooter.aim.elevation;
     const previousAzimuth = this.shooter.aim.azimuth;
     const candidates = [];
 
-    for (const ammoId of AMMO_ORDER) {
-      if (!this.shooter.canUseAmmo(ammoId)) continue;
+    for (const ammoId of this.availableAmmo()) {
       const candidate = this.evaluateAmmo(ammoId, true);
       if (candidate) candidates.push(candidate);
     }
@@ -190,7 +195,7 @@ export class AIController {
 
     if (!best) {
       this.shooter.setAim(previousElevation, previousAzimuth, true);
-      const fallbackAmmo = AMMO_ORDER.find((id) => this.shooter.canUseAmmo(id)) ?? 'standard';
+      const fallbackAmmo = this.availableAmmo()[0] ?? 'standard';
       return {
         ammoId: fallbackAmmo,
         elevation: 52,
