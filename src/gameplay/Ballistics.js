@@ -512,6 +512,11 @@ function triggerEntry(state, runtime, trigger, tuning) {
   return null;
 }
 
+function castBeam(from, to, context, ignoreTankId) {
+  const hit = findCollision({ previous: from, position: to, ray: true, time: 0 }, context, ignoreTankId);
+  return { ...(hit ?? { type: 'out', t: 1, time: 0, point: to }), beam: { from: { ...from } } };
+}
+
 function flightStep(state, dt, runtime) {
   const { context, ammo, ignoreTankId, targetPoint } = runtime;
   const flight = ammo?.flight ?? 'ballistic';
@@ -525,8 +530,7 @@ function flightStep(state, dt, runtime) {
   }
 
   if (state.ray) {
-    state.position = state.ray.end;
-    return findCollision(state, context, ignoreTankId) ?? { type: 'out', t: 1, time: 0, point: state.position };
+    return castBeam(state.position, state.ray.end, context, ignoreTankId);
   }
   stepProjectile(state, dt);
   return findCollision(state, context, ignoreTankId);
@@ -549,6 +553,10 @@ export function advanceProjectile(state, dt, runtime = {}) {
       reposition(state, point);
       return { type: 'split', children: createStageStates(state, stage, stageIndex) };
     }
+    if (tuning.beam) {
+      const hit = castBeam(point, runtime.targetPoint, context, runtime.ignoreTankId);
+      return { type: 'impact', collision: { ...hit, time: state.time - (1 - t) * dt } };
+    }
     if (tuning.verticalSpeed !== undefined) {
       if (state.phase === PHASE.DIGGING) {
         // The turn supersedes the unused fraction of this digging step.
@@ -562,6 +570,9 @@ export function advanceProjectile(state, dt, runtime = {}) {
     return { type: 'impact', collision: { type: 'air', point, t, time: state.time, underground: state.underground, trace } };
   }
   if (!collision) return null;
+  if (tuning.beam && collision.type === 'tank') {
+    return { type: 'impact', collision: { ...collision, beam: { from: { ...state.previous } } } };
+  }
   if (state.phase === PHASE.BALLISTIC && flight === 'skip' &&
       ((collision.type === 'terrain' && !collision.wall) || (collision.type === 'tank' && ammo.bounce?.repeatImpact))) {
     const impactVelocity = state.velocity;
@@ -571,7 +582,7 @@ export function advanceProjectile(state, dt, runtime = {}) {
     }
   }
   if (collision.type === 'terrain' && state.phase === PHASE.BALLISTIC) {
-    if ((!collision.wall && flight === 'terrain-follow' && beginRolling(state, collision, ammo, context.terrain)) ||
+    if ((!collision.wall && (flight === 'terrain-follow' || flight === 'skip') && beginRolling(state, collision, ammo, context.terrain)) ||
         (flight === 'tunnel' && (!collision.wall || ammo.dig?.pierceWalls) && beginDigging(state, collision, ammo))) {
       return { type: 'transition', collision, phase: state.phase };
     }
@@ -584,12 +595,13 @@ export function advanceProjectile(state, dt, runtime = {}) {
     ...collision,
     dud: stageIndex === 0 && trigger === 'apex' && Boolean(stage),
     trace,
+    ...(trace ? { angleOffset: state.angleOffset } : {}),
   } };
 }
 
 /**
  * Steers a homing shell: the heading turns towards the target by at most
- * `turnRate` radians per second, the speed is preserved. Target acquisition is
+ * `turnRate` radians per second, with optional acceleration. Target acquisition is
  * a pure function of the state and the target point, so the preview and the
  * live shell follow the same curve.
  */
@@ -614,7 +626,11 @@ export function stepHomingProjectile(state, dt, targetPoint, homing = {}) {
   const desired = scaled(aimPoint, 1 / aimDistance);
   const cosAngle = clamp(dot(current, desired), -1, 1);
   const angle = Math.acos(cosAngle);
-  if (angle < 1e-4) return false;
+  const nextSpeed = speed + (homing.acceleration ?? 0) * dt;
+  if (angle < 1e-4) {
+    state.velocity = scaled(current, nextSpeed);
+    return nextSpeed !== speed;
+  }
 
   let axis = cross(current, desired);
   const axisLength = Math.hypot(axis.x, axis.y, axis.z);
@@ -628,8 +644,8 @@ export function stepHomingProjectile(state, dt, targetPoint, homing = {}) {
     axis = scaled(axis, 1 / axisLength);
   }
 
-  const turned = rotateAboutAxis(current, axis, Math.min(angle, turnRateSafe(homing)) * dt);
-  state.velocity = scaled(turned, speed);
+  const turned = rotateAboutAxis(current, axis, Math.min(angle, turnRateSafe(homing) * dt));
+  state.velocity = scaled(turned, nextSpeed);
   return true;
 }
 
@@ -774,7 +790,10 @@ export function runProjectilePhases(state, context, options = {}) {
       if (event.type === 'impact') {
         collision = event.collision;
         if (collision) recordImpact(collision);
-        if (collect && collision?.point) flat.push({ ...collision.point });
+        if (collect && collision?.point) {
+          if (collision.beam && !state.ray) flat.push({ ...collision.beam.from });
+          flat.push({ ...collision.point });
+        }
       }
       break;
     }
@@ -836,6 +855,7 @@ export function createShotLaunches(shot, ammo = shot.ammo) {
       gravity: ammo?.flight === 'straight' ? 0 : (shot.gravity ?? WORLD.gravity) * (ammo?.gravityScale ?? 1),
       ammo,
     });
+    if (payloadOf(ammo, 'tracer')) state.angleOffset = offset * (pattern.elevationSpread ?? 0);
     if (ammo?.delivery === 'hitscan') {
       state.ray = { end: rayEnd(state.position, normalizeVector(aim), pattern.range ?? WORLD.maxX - WORLD.minX) };
     }

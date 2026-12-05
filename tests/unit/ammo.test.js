@@ -41,21 +41,21 @@ describe('ammo catalog', () => {
       for (const field of SHELL_FIELDS) {
         expect(ammo[field], `${id}.${field}`).toBeDefined();
       }
-      expect(['projectile', 'barrage', 'self']).toContain(ammo.delivery);
+      expect(['projectile', 'barrage', 'self', 'hitscan']).toContain(ammo.delivery);
       if (ammo.delivery === 'self') {
         expect(payloadOf(ammo, 'jump').powerScale).toBeGreaterThan(0);
         expect(ammo.stats.damage).toBe(0);
         expect(ammo.uses).toBeGreaterThan(0);
         continue;
       }
-      expect(['ballistic', 'skip', 'terrain-follow', 'tunnel', 'guided']).toContain(ammo.flight);
+      expect(['ballistic', 'straight', 'skip', 'terrain-follow', 'tunnel', 'guided']).toContain(ammo.flight);
       if (ammo.flight === 'skip') expect(ammo.bounce.count).toBeGreaterThan(0);
       if (ammo.flight === 'terrain-follow') expect(ammo.roll.distance).toBeGreaterThan(0);
       if (ammo.flight === 'tunnel') expect(ammo.dig.depth).toBeGreaterThan(0);
-      expect(['impact', 'apex', 'under-target']).toContain(ammo.trigger);
-      const { damage, radius } = payloadOf(ammo, 'explosion');
+      expect(['impact', 'apex', 'under-target', 'over-target', 'proximity']).toContain(ammo.trigger);
+      const { damage = 0, radius = 0 } = payloadOf(ammo, 'explosion') ?? {};
       expect(damage).toBeGreaterThanOrEqual(0);
-      expect(radius).toBeGreaterThan(0);
+      expect(radius).toBeGreaterThanOrEqual(0);
       expect(ammo.craterRadius).toBeGreaterThanOrEqual(0);
       expect(ammo.stats.damage > 0).toBe(damage > 0);
       expect(ammo.score.weight).toBeGreaterThanOrEqual(0);

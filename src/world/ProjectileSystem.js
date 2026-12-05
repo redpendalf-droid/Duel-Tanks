@@ -149,10 +149,10 @@ class Projectile {
       metalness: 0.58,
       toneMapped: true,
     });
-    const shell = new THREE.Mesh(
-      new THREE.CapsuleGeometry(size * 0.42, size * 2.3, 4, 8),
-      material,
-    );
+    const geometry = this.effectiveAmmo.presentation.sphere
+      ? new THREE.SphereGeometry(size * 0.72, 12, 8)
+      : new THREE.CapsuleGeometry(size * 0.42, size * 2.3, 4, 8);
+    const shell = new THREE.Mesh(geometry, material);
     shell.castShadow = false;
     group.add(shell);
 
@@ -333,12 +333,24 @@ class Projectile {
   impact(collision) {
     this.active = false;
     this.pushPathPoint(collision.point);
-    if (this.trace || this.state.ray) {
-      this.system.effects.trace?.({
+    const { effects } = this.system;
+    const { presentation } = this.effectiveAmmo;
+    if (collision.beam) {
+      const { from } = collision.beam;
+      const to = collision.point;
+      if (presentation.beam && effects.beam) {
+        effects.beam({ from, to, color: presentation.trailColor, ...presentation.beam });
+      } else {
+        effects.trace?.({ positions: new Float32Array([from.x, from.y, from.z, to.x, to.y, to.z]), color: presentation.trailColor });
+      }
+    } else if (this.trace) {
+      effects.trace?.({
         positions: this.pathPositions.slice(0, this.pathCount * 3),
-        color: this.trace?.color ?? this.effectiveAmmo.presentation.trailColor,
-        life: this.trace?.life,
+        color: this.trace.color,
+        life: this.trace.life,
       });
+    } else if (collision.type !== 'out' && payloadOf(this.effectiveAmmo, 'explosion')?.radius === 0) {
+      effects.trail?.(new THREE.Vector3(collision.point.x, collision.point.y, collision.point.z), presentation.trailColor, 1.4, 0.35);
     }
     this.system.removeVisual(this.visual);
     this.queueImpact(collision, this.state.velocity);

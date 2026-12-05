@@ -842,9 +842,63 @@ async function run() {
     assert.equal(afterJumpTurn.ammo.jumpjets, Infinity);
     assert.deepEqual({ x: afterJumpTurn.positions.player.x, z: afterJumpTurn.positions.player.z }, { x, z });
 
+    for (const id of ['seeker', 'homingmissile', 'zapper', 'sniperrifle', 'cannonball', 'laser', 'tracer']) {
+      await page.evaluate(() => window.__TANK_GAME__.restart());
+      const card = page.locator(`[data-ammo="${id}"]`);
+      assert.equal(await card.getAttribute('data-count'), '∞');
+      await card.click();
+      assert.equal(await page.locator('#ammo-description').textContent(), AMMO[id].description);
+      const forecast = await page.evaluate((id) => {
+        const api = window.__TANK_GAME__;
+        api.readyToFire();
+        const elevations = id === 'laser' ? [0, -3, -6, -10, -15, 8] : [52, 40, 35, 60, 25, 70];
+        for (const elevation of elevations) {
+          for (let power = 50; power <= 72; power += 2) {
+            const state = api.setControls({ elevation, power });
+            if (state.prediction?.impacts.length !== (id === 'tracer' ? 5 : 1)) continue;
+            if (state.prediction.impacts.some(({ type, dud }) => dud || (id !== 'laser' && !['terrain', 'tank', 'air'].includes(type)))) continue;
+            return state;
+          }
+        }
+        return null;
+      }, id);
+      assert.ok(forecast, `${id}: expected a complete forecast`);
+      await page.click('#fire-button');
+      await advanceUntil(page, (game) => game.lastVolley?.owner === game.player);
+      const { fired, traces, beams } = await page.evaluate(() => {
+        const transients = window.__game.world.effects.transients;
+        return {
+          fired: window.__TANK_GAME__.getState(),
+          traces: transients.filter(({ object }) => object.isLine).length,
+          beams: transients.filter(({ object }) => object.geometry?.type === 'CylinderGeometry').length,
+        };
+      });
+      const impactKeys = (impacts) => impacts.map(({ type, point, tankId }) => JSON.stringify([type, point, tankId])).sort();
+      assert.equal(fired.lastVolley.ammoId, id);
+      assert.equal(fired.stats.playerShots, 1);
+      assert.deepEqual(impactKeys(fired.lastVolley.impacts), impactKeys(forecast.prediction.impacts), `${id}: preview/live parity`);
+      if (id === 'laser' || id === 'tracer') {
+        assert.deepEqual(fired.board.terrain, forecast.board.terrain, `${id}: undisturbed terrain`);
+      }
+      if (id === 'laser') assert.ok(beams >= 2, 'laser: visible beam');
+      if (id === 'tracer') {
+        assert.equal(traces, 5, 'tracer: five visible trails');
+        assert.equal(fired.enemy.health, forecast.enemy.health);
+        assert.deepEqual(fired.scores, forecast.scores);
+        await advanceUntil(page, (game) => game.state === 'player_move');
+        const next = await page.evaluate(() => window.__TANK_GAME__.getState());
+        assert.ok(Number.isFinite(next.tracerHint?.delta), 'tracer: next-turn aiming hint');
+        const hint = page.locator('#tracer-hint');
+        assert.equal(await hint.isVisible(), true);
+        assert.match(await hint.textContent(), /\d+\s*°/u);
+        await page.evaluate(() => window.__TANK_GAME__.restart());
+        assert.equal(await hint.isVisible(), false);
+      }
+    }
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–D.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–E.',
     );
   } finally {
     await browser?.close().catch(() => {});

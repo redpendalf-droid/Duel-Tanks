@@ -26,7 +26,7 @@ import {
 } from '../gameplay/BattleRules.js';
 import { snapshotBoard } from '../gameplay/BoardState.js';
 import { CombatSystem } from '../gameplay/CombatSystem.js';
-import { payloadOf } from '../gameplay/WeaponSpec.js';
+import { minAimElevation, payloadOf } from '../gameplay/WeaponSpec.js';
 import { HazardSystem } from '../gameplay/HazardSystem.js';
 import { AIController } from '../gameplay/AIController.js';
 import { PlayerController } from '../gameplay/PlayerController.js';
@@ -124,6 +124,7 @@ export class Game {
     this.timers = [];
     this.currentVolley = null;
     this.lastVolley = null;
+    this.tracerHint = null;
     this.lastPrediction = null;
     this.currentSolution = null;
     this.predictionDirty = true;
@@ -348,6 +349,7 @@ export class Game {
     this.enemy.setAim(BALLISTICS.initialElevation, 0, true);
     this.currentVolley = null;
     this.lastVolley = null;
+    this.tracerHint = null;
     this.currentSolution = null;
     this.lastPrediction = null;
     this.predictionDirty = true;
@@ -389,7 +391,8 @@ export class Game {
     this.player.setActive(true);
     this.enemy.setActive(false);
     this.ensureSelectedAmmo();
-    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
+    this.applyPlayerAim();
+    this.hud.setTracerHint(this.tracerHint);
     this.hud.setTurn(this.turn, 'player');
     this.hud.setPhase('player_move', { side: 'player' });
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
@@ -542,7 +545,7 @@ export class Game {
   adoptEnemyPlan(plan) {
     const changed = this.enemyPlan?.ammoId !== plan.ammoId;
     this.enemyPlan = plan;
-    this.enemy.setAim(plan.elevation, plan.azimuth, false);
+    this.enemy.setAim(plan.elevation, plan.azimuth, false, minAimElevation(getAmmo(plan.ammoId)));
     if (!changed) return;
     const ammo = getAmmo(plan.ammoId);
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
@@ -576,7 +579,7 @@ export class Game {
     if (!plan) return;
     let ammoId = plan.ammoId;
     if (!this.enemy.canUseAmmo(ammoId)) ammoId = 'standard';
-    this.enemy.setAim(plan.elevation, plan.azimuth, true);
+    this.enemy.setAim(plan.elevation, plan.azimuth, true, minAimElevation(getAmmo(ammoId)));
     this.enemy.snapAim();
     const solution = this.computeSolution(this.enemy, ammoId, {
       elevation: plan.elevation,
@@ -595,7 +598,7 @@ export class Game {
     this.launchVolley(this.enemy, solution);
   }
 
-  computeSolution(tank, ammoId, aim) {
+  computeSolution(tank, ammoId, aim, collect = true) {
     const ammo = getAmmo(ammoId);
     if (!ammo) return null;
     const muzzle = tank.getMuzzleState();
@@ -616,7 +619,7 @@ export class Game {
       shot,
       context: { terrain: this.world.terrain, tanks: this.tanks },
       ignoreTankId: tank.id,
-      collect: true,
+      collect,
       sampleEvery: PREVIEW.playerSample,
       targetPoint,
     });
@@ -678,7 +681,7 @@ export class Game {
       targetPoint: solution.targetPoint,
       onImpact: (impact) => this.handleImpactFeedback(impact, solution.ammo),
       onEvent: (event) => this.handleProjectileEvent(event, solution.ammo),
-      onComplete: (result) => this.handleVolleyComplete(result),
+      onComplete: (result) => this.handleVolleyComplete(result, solution.aim),
     });
   }
 
@@ -743,7 +746,53 @@ export class Game {
     this.audio.playExplosion({ intensity: 1.7, pan });
   }
 
-  handleVolleyComplete(result) {
+  findTracerHint(result, aim, tracer) {
+    const referenceAmmo = getAmmo(tracer.referenceAmmo);
+    const best = result.impacts.reduce((closest, impact) => {
+      if (impact.type !== 'tank' && impact.type !== 'terrain') return closest;
+      const center = this.enemy.getDamageCenter();
+      const distance = impact.tankId === this.enemy.id ? 0
+        : Math.hypot(impact.point.x - center.x, impact.point.y - center.y, impact.point.z - center.z);
+      return !closest || distance < closest.distance ? { distance, delta: impact.angleOffset } : closest;
+    }, null);
+    if (!best) return { delta: null };
+
+    const orderedOffsets = [best.delta, 0, ...result.impacts.map((impact) => impact.angleOffset)];
+    const offsets = [...new Set(orderedOffsets)].filter(Number.isFinite);
+    // Re-test the recorded fan angles with the corresponding muzzle transform
+    // so the suggested elevation is usable when the standard round is loaded.
+    const minimum = minAimElevation(referenceAmmo);
+    const candidates = offsets.map((delta) => clamp(aim.elevation + delta, minimum, BALLISTICS.maxElevation));
+    const target = this.enemy.getDamageCenter();
+    const previous = { ...this.player.aim };
+    let choice = null;
+    try {
+      for (const elevation of new Set(candidates)) {
+        this.player.setAim(elevation, aim.azimuth, true, minimum);
+        const solution = this.computeSolution(this.player, referenceAmmo.id, { ...aim, elevation }, false);
+        for (const impact of solution.prediction.impacts) {
+          const distance = impact.tankId === this.enemy.id ? 0
+            : Math.hypot(impact.point.x - target.x, impact.point.y - target.y, impact.point.z - target.z);
+          if (!choice || distance < choice.distance ||
+              (distance === choice.distance && Math.abs(elevation - aim.elevation) < Math.abs(choice.elevation - aim.elevation))) {
+            choice = { distance, elevation };
+          }
+        }
+      }
+    } finally {
+      this.player.setAim(previous.elevation, previous.azimuth, true, minimum);
+    }
+    const elevation = choice?.elevation ?? clamp(aim.elevation + best.delta, minimum, BALLISTICS.maxElevation);
+    return { delta: elevation - aim.elevation, elevation, power: aim.power };
+  }
+
+  clearTracerHint() {
+    if (!this.tracerHint) return;
+    this.tracerHint = null;
+    this.hud.setTracerHint(null);
+  }
+
+  handleVolleyComplete(result, aim) {
     this.lastVolley = result;
     this.currentVolley = null;
     this.world.cameraRig.setFlightFocus(null);
@@ -771,7 +820,15 @@ export class Game {
     }
 
     const landing = result.impacts.find((impact) => impact.type === 'landing');
-    if (landing) {
+    const tracer = payloadOf(result.ammo, 'tracer');
+    if (tracer) {
+      const playerShot = result.owner === this.player;
+      if (playerShot) this.tracerHint = this.findTracerHint(result, aim, tracer);
+      this.hud.showBanner(
+        'БАЛЛИСТИКА', 'ТРАССИРОВКА', playerShot ? 'ПОПРАВКА НА СЛЕДУЮЩИЙ ХОД' : 'ПРОТИВНИК ПРОВЕРИЛ ПРИЦЕЛ',
+        'neutral', TURN.hitBannerDuration,
+      );
+    } else if (landing) {
       this.hud.showBanner('МАНЁВР', 'ПРИЗЕМЛЕНИЕ', landing.blocked ? 'ПРЫЖОК ПРЕРВАН' : 'ПРЫЖОК ЗАВЕРШЁН', 'neutral', TURN.hitBannerDuration);
     } else if (!anyDestroyed) {
       if (isScoredMode(this.mode) && (targetHit || points !== 0)) {
@@ -1082,7 +1139,7 @@ export class Game {
   setControl(key, value) {
     if (!this.canPlayerAdjust()) return;
     if (key === 'elevation') {
-      this.playerAim.elevation = clamp(Number(value), BALLISTICS.minElevation, BALLISTICS.maxElevation);
+      this.playerAim.elevation = clamp(Number(value), minAimElevation(getAmmo(this.selectedAmmo)), BALLISTICS.maxElevation);
     } else if (key === 'power') {
       this.playerAim.power = clamp(Number(value), BALLISTICS.minPower, BALLISTICS.maxPower);
     } else if (key === 'azimuth') {
@@ -1097,7 +1154,7 @@ export class Game {
     if (!this.canPlayerAdjust()) return;
     this.playerAim.elevation = clamp(
       this.playerAim.elevation + (delta.elevation ?? 0),
-      BALLISTICS.minElevation,
+      minAimElevation(getAmmo(this.selectedAmmo)),
       BALLISTICS.maxElevation,
     );
     this.playerAim.power = clamp(
@@ -1116,7 +1173,9 @@ export class Game {
   }
 
   applyPlayerAim() {
-    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
+    const minimum = minAimElevation(getAmmo(this.selectedAmmo));
+    this.playerAim.elevation = clamp(this.playerAim.elevation, minimum, BALLISTICS.maxElevation);
+    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true, minimum);
   }
 
   /** Hot key 1..9 selects a slot of the current hand. */
@@ -1136,8 +1195,10 @@ export class Game {
     }
     if (this.selectedAmmo === id) return;
     this.selectedAmmo = id;
+    this.applyPlayerAim();
     this.audio.playUi();
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+    this.hud.setControlValues(this.playerAim);
     this.predictionDirty = true;
     this.predictionTimer = 0;
     this.updatePrediction(0, true);
@@ -1149,6 +1210,7 @@ export class Game {
     this.clearTimers();
     this.state = 'resolving';
     const side = tank === this.player ? 'player' : 'enemy';
+    if (side === 'player') this.clearTracerHint();
     this.hud.setPhase('resolving', { side, sub: 'РАСКОПКИ ВМЕСТО ВЫСТРЕЛА' });
     this.hud.showBanner('ЗАВАЛ', 'РАСКОПКИ', 'ХОД ПОТРАЧЕН НА РАСЧИСТКУ', 'neutral', TURN.missBannerDuration);
     this.world.preview.hide();
@@ -1173,13 +1235,14 @@ export class Game {
       this.hud.log('ВЫБЕРИТЕ ДОСТУПНЫЙ БОЕПРИПАС', 'danger');
       return;
     }
-    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
+    this.applyPlayerAim();
     this.player.snapAim();
     const solution = this.computeSolution(this.player, this.selectedAmmo, this.playerAim);
     if (!solution) return;
     this.lastPrediction = solution.prediction;
     this.currentSolution = solution;
     this.player.consumeAmmo(this.selectedAmmo);
+    this.clearTracerHint();
     this.stats.playerShots += 1;
     this.world.preview.hide();
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
@@ -1407,6 +1470,8 @@ export class Game {
       ammoId: impact.ammoId ?? null,
       isBomblet: impact.isBomblet ?? false,
       dud: impact.dud ?? false,
+      trace: impact.trace ?? false,
+      beam: impact.beam ?? null,
       summary: impact.summary
         ? {
             totalDamage: impact.summary.totalDamage,
@@ -1440,6 +1505,7 @@ export class Game {
       enemy: this.serializeTank(this.enemy),
       controls: { ...this.playerAim },
       selectedAmmo: this.selectedAmmo,
+      tracerHint: this.tracerHint ? { ...this.tracerHint } : null,
       prediction: this.lastPrediction
         ? {
             impacts: this.lastPrediction.impacts.map(serializeImpact),

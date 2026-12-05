@@ -1,3 +1,5 @@
+import { BALLISTICS } from '../core/GameConfig.js';
+
 /**
  * @typedef {object} WeaponSpec
  * @property {string} id
@@ -6,7 +8,8 @@
  * @property {'projectile'|'barrage'|'hitscan'|'self'} delivery
  * @property {'ballistic'|'straight'|'terrain-follow'|'guided'|'tunnel'|'skip'} flight
  * @property {'impact'|'apex'|'proximity'|'over-target'|'under-target'} trigger
- * @property {{radius?: number, armTime?: number, clearance?: number, verticalSpeed?: number}} [triggerOptions]
+ * @property {{radius?: number, armTime?: number, clearance?: number, verticalSpeed?: number, beam?: boolean}} [triggerOptions]
+ * @property {{minElevation?: number}} [aim]
  * @property {{count?: number, interval?: number, elevationSpread?: number, azimuthSpread?: number, range?: number}} [launch]
  * @property {readonly object[]} payload
  * @property {object} terrain
@@ -15,6 +18,10 @@
  * @property {object} ai
  * @property {object} presentation
  */
+
+export function minAimElevation(ammo) {
+  return ammo?.aim?.minElevation ?? BALLISTICS.minElevation;
+}
 
 export function payloadOf(ammo, type) {
   return ammo?.payload?.find((entry) => entry.type === type);

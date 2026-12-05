@@ -225,8 +225,8 @@ export class Tank {
     this.selectionRing.visible = active;
   }
 
-  setAim(elevation, azimuth, immediate = false) {
-    this.aim.targetElevation = clamp(elevation, BALLISTICS.minElevation, BALLISTICS.maxElevation);
+  setAim(elevation, azimuth, immediate = false, minElevation = BALLISTICS.minElevation) {
+    this.aim.targetElevation = clamp(elevation, minElevation, BALLISTICS.maxElevation);
     this.aim.targetAzimuth = clamp(azimuth, BALLISTICS.minAzimuth, BALLISTICS.maxAzimuth);
     this.aim.immediate = immediate;
     if (immediate) {

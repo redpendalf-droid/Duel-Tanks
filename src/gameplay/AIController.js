@@ -1,4 +1,4 @@
-import { payloadOf } from './WeaponSpec.js';
+import { minAimElevation, payloadOf } from './WeaponSpec.js';
 import * as THREE from 'three';
 import { AI, BALLISTICS, WORLD } from '../core/GameConfig.js';
 import { clamp, gaussianRandom } from '../core/MathUtils.js';
@@ -213,7 +213,7 @@ export class AIController {
     const target = this.target;
     const previousElevation = shooter.aim.elevation;
     const previousAzimuth = shooter.aim.azimuth;
-    shooter.setAim(elevation, azimuth, true);
+    shooter.setAim(elevation, azimuth, true, minAimElevation(ammo));
     shooter.snapAim();
     const muzzle = shooter.getMuzzleState();
     const speed = powerToSpeed(power, ammo, BALLISTICS);
@@ -316,6 +316,15 @@ export class AIController {
   rowsFor(ammoId, situation, phase) {
     const rows = [];
     if (phase === 'coarse') {
+      const ammo = AMMO[ammoId];
+      if (ammo.delivery === 'hitscan') {
+        const minimum = minAimElevation(ammo);
+        const distance = Math.hypot(this.target.x - this.shooter.x, this.target.z - this.shooter.z);
+        const rise = this.target.getDamageCenter().y - this.shooter.getDamageCenter().y;
+        const center = clamp(Math.atan2(rise, distance) * 180 / Math.PI, minimum, BALLISTICS.maxElevation);
+        const elevations = this.offsets(center, 4, 1).filter((elevation) => elevation >= minimum);
+        return elevations.map((elevation) => ({ ammoId, elevation, powers: [BALLISTICS.initialPower], sampleEvery: AI.coarseSample }));
+      }
       for (const elevation of AI.coarseElevations) {
         rows.push({ ammoId, elevation, powers: AI.coarsePowers, sampleEvery: AI.coarseSample });
       }
@@ -335,8 +344,9 @@ export class AIController {
   rowQueue(ammoId, center, { elevationSpan, elevationStep, powerSpan, powerStep, sampleEvery }) {
     const rows = [];
     for (const elevation of this.offsets(center.elevation, elevationSpan, elevationStep)) {
-      if (elevation < BALLISTICS.minElevation || elevation > BALLISTICS.maxElevation) continue;
-      const powers = this.offsets(center.power, powerSpan, powerStep).filter(
+      const ammo = AMMO[ammoId];
+      if (elevation < minAimElevation(ammo) || elevation > BALLISTICS.maxElevation) continue;
+      const powers = ammo.delivery === 'hitscan' ? [center.power] : this.offsets(center.power, powerSpan, powerStep).filter(
         (power) => power >= BALLISTICS.minPower && power <= BALLISTICS.maxPower,
       );
       rows.push({ ammoId, elevation, powers, sampleEvery });
@@ -568,7 +578,7 @@ export class AIController {
 
     const elevation = clamp(
       best.elevation + gaussianRandom() * angleSigma,
-      BALLISTICS.minElevation,
+      minAimElevation(best.ammo),
       BALLISTICS.maxElevation,
     );
     const power = clamp(

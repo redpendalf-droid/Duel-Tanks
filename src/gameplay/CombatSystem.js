@@ -43,9 +43,9 @@ export class CombatSystem {
   }
 
   damageAtDistance(distance, ammo, direct = false) {
-    const { damage, radius } = payloadOf(ammo, 'explosion') ?? { damage: 0, radius: 0 };
+    const { damage, radius, fixed } = payloadOf(ammo, 'explosion') ?? { damage: 0, radius: 0 };
     if (!damage) return 0;
-    if (direct) return Math.max(damage, damage * COMBAT.directHitMultiplier);
+    if (direct) return fixed ? damage : Math.max(damage, damage * COMBAT.directHitMultiplier);
     if (radius <= 0 || distance > radius) return 0;
     const normalized = clamp(distance / radius, 0, 1);
     const falloff = Math.pow(1 - normalized, COMBAT.splashFalloff);
@@ -170,12 +170,14 @@ export class CombatSystem {
       }
     }
 
-    const destroyedProps = this.scenery?.onExplosion(blastPoint, ammo.craterRadius * COMBAT.propBlastRadiusScale) ?? 0;
+    const destroyedProps = ammo.craterRadius > 0
+      ? this.scenery?.onExplosion(blastPoint, ammo.craterRadius * COMBAT.propBlastRadiusScale) ?? 0
+      : 0;
 
     const terrainEffect = crater ? deformation.label : null;
     if (terrainEffect && this.effects.earthBurst) {
       this.effects.earthBurst({ position: blastPoint, radius, color: ammo.presentation.trailColor });
-    } else {
+    } else if (radius > 0) {
       this.effects.explosion({
         position: blastPoint,
         radius,
@@ -246,10 +248,10 @@ export class CombatSystem {
       for (const tank of this.tanks) {
         if (!tank?.alive) continue;
         const distance = tank.getDamageCenter().distanceTo(blastPoint);
-        if (distance > impulseRadius) continue;
-        const falloff = clamp(1 - distance / impulseRadius, 0, 1);
-        const dx = tank.x - blastPoint.x;
-        const dz = tank.z - blastPoint.z;
+        if (impulse.directOnly ? tank.id !== directTankId : impulseRadius <= 0 || distance > impulseRadius) continue;
+        const falloff = impulse.directOnly ? 1 : clamp(1 - distance / impulseRadius, 0, 1);
+        const dx = impulse.directOnly ? heading.x : tank.x - blastPoint.x;
+        const dz = impulse.directOnly ? heading.z : tank.z - blastPoint.z;
         const length = Math.hypot(dx, dz) || 1;
         summary.impulses.push({
           tank,

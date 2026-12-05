@@ -1316,6 +1316,14 @@ kbd {
   color: var(--ink-faint);
 }
 
+.telemetry__tracer {
+  margin: 0 0 8px;
+  color: var(--gold);
+  font-size: 9px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
 .telemetry__ammo {
   padding-top: 7px;
   border-top: 1px solid rgba(147, 186, 174, 0.12);

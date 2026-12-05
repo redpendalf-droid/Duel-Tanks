@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BALLISTICS } from '../../src/core/GameConfig.js';
 import { AMMO_ORDER, getAmmo, powerToSpeed } from '../../src/gameplay/AmmoCatalog.js';
-import { directionFromAngles, simulateShot } from '../../src/gameplay/Ballistics.js';
+import { createProjectileState, directionFromAngles, segmentAabbEntry, simulateShot, stepHomingProjectile } from '../../src/gameplay/Ballistics.js';
 import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
 import { Terrain } from '../../src/world/Terrain.js';
 import { ProjectileSystem } from '../../src/world/ProjectileSystem.js';
@@ -79,7 +79,8 @@ function previewShot(world, shot, { collect = false } = {}) {
  */
 function bestShot(world, ammo) {
   let best = null;
-  for (const elevation of ELEVATIONS) {
+  const elevations = ammo.aim?.minElevation < BALLISTICS.minElevation ? [-2, -1, 0, ...ELEVATIONS] : ELEVATIONS;
+  for (const elevation of elevations) {
     for (let power = BALLISTICS.minPower + 4; power <= BALLISTICS.maxPower; power += 5) {
       const shot = makeShot(world, ammo, elevation, power);
       const preview = previewShot(world, shot);
@@ -132,6 +133,7 @@ function describeImpacts(impacts) {
       stage: impact.stage ?? 0,
       dud: impact.dud === true,
       trace: impact.trace === true,
+      beam: impact.beam ?? null,
       rolled: impact.rolled === true,
       underground: impact.underground === true,
       x: impact.point.x,
@@ -281,6 +283,98 @@ describe('wave A', () => {
     const offsets = cracker.impacts.map(({ point }) => (point.x - cracker.splitPoint.x) * facing);
     expect(offsets[0]).toBeLessThan(-3);
     expect(offsets.at(-1)).toBeGreaterThan(3);
+  });
+});
+
+describe('wave E', () => {
+  it('accelerates Heatseeker only within its capture envelope', () => {
+    const ammo = getAmmo('seeker');
+    const { homing } = ammo;
+    const state = createProjectileState(aimAt({ x: 0, y: 5, ammo }));
+    expect(stepHomingProjectile(state, BALLISTICS.fixedStep, { x: homing.captureRadius + 5, y: 5, z: 0 }, homing)).toBe(false);
+    expect(state.velocity.x).toBe(40);
+    expect(stepHomingProjectile(state, BALLISTICS.fixedStep, { x: 10, y: 5, z: 0 }, homing)).toBe(true);
+    expect(Math.hypot(state.velocity.x, state.velocity.y, state.velocity.z)).toBeGreaterThan(40);
+  });
+
+  it('brings Homing Missile down vertically after it reaches the target column', () => {
+    const world = makeWorld();
+    const { preview, live } = checkParity(world, aimAt({ y: 30, speed: 60, ammo: getAmmo('homingmissile') }));
+    const [impact] = live.impacts;
+    expect(impact).toMatchObject({ type: 'tank', tankId: 'enemy' });
+    const drop = preview.trajectory.filter(({ x }) => x === impact.point.x);
+    expect(drop.length).toBeGreaterThan(2);
+    expect(drop[0].y - impact.point.y).toBeGreaterThan(2);
+  });
+
+  it('lets a level Laser beam hit the hull at fixed damage or stop at a wall', () => {
+    const ammo = getAmmo('laser');
+    const world = makeWorld();
+    const { live } = checkParity(world, aimAt({ y: world.target.getDamageCenter().y, ammo }));
+    expect(live.impacts[0]).toMatchObject({ type: 'tank', tankId: 'enemy', time: 0 });
+    expect(live.damage).toBe(payloadOf(ammo, 'explosion').damage);
+    expect(world.traces).toHaveLength(1);
+
+    const blocked = makeWorld({ realTerrain: true });
+    blocked.terrain.raiseWall(-26, 0, 15);
+    const result = checkParity(blocked, aimAt({ y: blocked.terrain.heightAt(-46, 0) + 3, ammo }));
+    expect(result.live.impacts[0]).toMatchObject({ type: 'terrain', wall: true });
+    expect(result.live.damage).toBe(0);
+  });
+
+  it('sends a Zapper beam on approach and lets a wall interrupt it', () => {
+    const ammo = getAmmo('zapper');
+    const world = makeWorld({ targetX: 0 });
+    const shot = aimAt({ x: -19, y: 5, ammo });
+    const { live } = checkParity(world, shot);
+    expect(live.impacts[0]).toMatchObject({ type: 'tank', tankId: 'enemy', beam: { from: expect.any(Object) } });
+    expect(live.damage).toBe(40);
+
+    const wall = { min: { x: -3, y: 0, z: -2 }, max: { x: -2.9, y: 3, z: 2 } };
+    const blocked = makeWorld({ targetX: 0 });
+    blocked.terrain.firstWallHit = (from, to) => {
+      const t = segmentAabbEntry(from, to, wall);
+      return t < 0 ? null : t;
+    };
+    const result = checkParity(blocked, shot);
+    expect(result.live.impacts[0]).toMatchObject({ type: 'terrain', wall: true, beam: { from: expect.any(Object) } });
+    expect(result.live.damage).toBe(0);
+  });
+
+  it('pushes on a direct Sniper Rifle hit and scores nothing on a close miss', () => {
+    const ammo = getAmmo('sniperrifle');
+    const world = makeWorld();
+    const shot = aimAt({ x: 10, y: world.target.getDamageCenter().y, ammo });
+    const { live } = checkParity(world, shot);
+    expect(live.impacts[0]).toMatchObject({ type: 'tank', tankId: 'enemy' });
+    expect(live.impacts[0].summary.impulses[0].tank).toBe(world.target);
+    expect(live.damage).toBeGreaterThan(0);
+    expect(world.terrain.craterCount).toBe(0);
+
+    const miss = makeWorld();
+    const result = checkParity(miss, aimAt({ x: 13.9, y: 0.4, elevation: -80, ammo }));
+    expect(result.live.damage).toBe(0);
+    expect(result.live.impacts[0].summary.impulses).toHaveLength(0);
+  });
+
+  it('follows the ground after Cannon Ball skips and keeps terrain intact', () => {
+    const world = makeWorld({ targetX: 60 });
+    const { preview, live } = checkParity(world, aimAt({ x: -25, y: 2, elevation: -10, speed: 20, ammo: getAmmo('cannonball') }));
+    expect(preview.segments.filter(({ kind }) => kind === 'ballistic').length).toBeGreaterThan(1);
+    expect(preview.segments.at(-1).kind).toBe('rolling');
+    expect(live.damage).toBe(0);
+    expect(world.terrain.craterCount).toBe(0);
+  });
+
+  it('draws five harmless Tracer trajectories and records their endpoints', () => {
+    const world = makeWorld();
+    const { preview, live } = checkParity(world, aimAt({ elevation: 28, speed: 32, ammo: getAmmo('tracer') }));
+    expect(preview.additionalPaths).toHaveLength(4);
+    expect(live.impacts).toHaveLength(5);
+    expect(live.impacts.every(({ trace }) => trace)).toBe(true);
+    expect(live.damage).toBe(0);
+    expect(world.terrain.craterCount).toBe(0);
+    expect(world.traces).toHaveLength(5);
   });
 });
 

@@ -1,5 +1,5 @@
 import { AMMO_ORDER, getAmmo } from '../gameplay/AmmoCatalog.js';
-import { payloadOf } from '../gameplay/WeaponSpec.js';
+import { minAimElevation, payloadOf } from '../gameplay/WeaponSpec.js';
 import { BALLISTICS, COMBAT, MODES, MODE_ORDER } from '../core/GameConfig.js';
 import { formatNumber } from '../core/MathUtils.js';
 import './styles/hud.css';
@@ -225,7 +225,7 @@ export class HUD {
               <label class="control">
                 <span class="control__label"><span>УГОЛ ВОЗВЫШЕНИЯ</span><b id="angle-value">49°</b></span>
                 <input type="range" id="elevation" min="${BALLISTICS.minElevation}" max="${BALLISTICS.maxElevation}" step="1" value="${BALLISTICS.initialElevation}" aria-label="Угол возвышения" />
-                <span class="control__scale"><i></i><span>08°</span><span>82°</span></span>
+                <span class="control__scale"><i></i><span id="elevation-min-label">08°</span><span>82°</span></span>
               </label>
               <label class="control">
                 <span class="control__label"><span>МОЩНОСТЬ ВЫСТРЕЛА</span><b id="power-value">66</b></span>
@@ -257,6 +257,7 @@ export class HUD {
               <div><span>ОЖИД. УРОН</span><b id="expected-damage">—</b></div>
             </div>
             <p class="telemetry__note" id="solution-note">Дуга прогноза рассчитана тем же интегратором, что и полёт снаряда.</p>
+            <p id="tracer-hint" class="telemetry__tracer" role="status" hidden></p>
             <div class="telemetry__ammo">
               <span id="ammo-name">${getAmmo('standard').name}</span>
               <p id="ammo-description">${getAmmo('standard').description}</p>
@@ -788,6 +789,10 @@ export class HUD {
       button.disabled = (phase !== 'player_aim' && phase !== 'player_move') || count <= 0;
     });
     const ammo = getAmmo(selectedId);
+    const minimum = minAimElevation(ammo);
+    this.inputs.elevation.min = minimum;
+    this.q('#elevation-min-label').textContent = `${String(minimum).padStart(2, '0')}°`;
+    this.updateRangeFill(this.inputs.elevation);
     this.q('#ammo-code').textContent = ammo.code;
     this.q('#ammo-name').textContent = ammo.name;
     this.q('#ammo-description').textContent = ammo.description;
@@ -937,7 +942,15 @@ export class HUD {
       status.classList.remove('is-hit');
       solutionState.textContent = 'ТРАССА ГОТОВА';
       solutionState.classList.remove('is-hit');
-      this.q('#solution-note').textContent = 'Трассер оставляет видимый след полёта.';
+      this.q('#solution-note').textContent = 'Пять трассеров проверяют угол без урона и дают поправку на следующий ход.';
+    } else if (impact.beam) {
+      status.textContent = predictsTank ? 'ЛУЧ ПОПАДАЕТ' : 'ЛУЧ ПЕРЕКРЫТ';
+      status.classList.toggle('is-hit', predictsTank);
+      solutionState.textContent = predictsTank ? 'ЦЕЛЬ ВИДНА' : 'ПОМЕХА';
+      solutionState.classList.toggle('is-hit', predictsTank);
+      this.q('#solution-note').textContent = predictsTank
+        ? 'Луч попадает в корпус и наносит фиксированный урон.'
+        : 'Препятствие перекрывает луч. Измените угол или позицию.';
     } else if (dud) {
       status.textContent = 'КАССЕТА НЕ РАСКРЫТА';
       status.classList.remove('is-hit');
@@ -966,8 +979,18 @@ export class HUD {
     }
   }
 
-  setAimHint(text) {
-    this.q('#solution-note').textContent = text;
+  setTracerHint(hint) {
+    const element = this.q('#tracer-hint');
+    element.hidden = !hint;
+    if (!hint) {
+      element.textContent = '';
+    } else if (hint.delta == null) {
+      element.textContent = 'ТРАССЕР · ПОПРАВКА НЕДОСТУПНА';
+    } else {
+      const sign = hint.delta < 0 ? '−' : '+';
+      const amount = Number(Math.abs(hint.delta).toFixed(1));
+      element.textContent = `ТРАССЕР · ${sign}${amount}° К УГЛУ (${Math.round(hint.elevation)}°) · AP-42 / ${Math.round(hint.power)}`;
+    }
   }
 
   showBanner(kicker, title, sub, tone = 'player', duration = 2400) {
@@ -1133,6 +1156,7 @@ export class HUD {
     this.hud.classList.remove('is-free-view');
     this.logList.innerHTML = '';
     this.setHazards([]);
+    this.setTracerHint(null);
     this.damageLayer.innerHTML = '';
     this.q('#screen-flash').classList.remove('is-active');
     this.root.querySelectorAll('.tank-card').forEach((card) => {

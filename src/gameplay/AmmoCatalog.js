@@ -58,6 +58,31 @@ function burrowingRound({ name, code, id, description, dig, damage, radius, bore
   };
 }
 
+function precisionRound({ damage = 0, color, scale = 0.9, fixed = false, ...spec }) {
+  return {
+    uses: 2,
+    speedFactor: 1,
+    gravityScale: 1,
+    terrain: { mode: 'none' },
+    craterRadius: 0,
+    craterDepth: 0,
+    score: { weight: 1 },
+    ...spec,
+    payload: [...(damage ? [{ type: 'explosion', damage, radius: 0, fixed }] : []), ...(spec.payload ?? [])],
+    stats: { damage },
+    uiColor: `#${color.toString(16).padStart(6, '0')}`,
+    presentation: {
+      trailColor: color,
+      shellColor: color,
+      projectileScale: scale,
+      audioProfile: 'standard',
+      trail: { sampleThreshold: 0.85, smokeEvery: 0, flashScale: scale, shakeScale: 0.08 },
+      ...spec.presentation,
+    },
+    ai: { role: 'ranged', cost: 0.09, preferWhen: 'far', ...spec.ai },
+  };
+}
+
 // Delivery, flight, trigger and payload are independent parts of each weapon.
 const SPECS = {
   standard: {
@@ -360,9 +385,9 @@ const SPECS = {
     id: 'seeker',
     flight: 'guided',
     trigger: 'impact',
-    name: 'САМОНАВОД',
+    name: 'ТЕПЛОВОЕ НАВЕДЕНИЕ',
     code: 'SK-9',
-    description: 'Захватывает борт противника и доворачивает на него в полёте.',
+    description: 'При сближении с противником ускоряется и доворачивает к нему. Земляной гребень может перехватить ракету.',
     payload: [{ type: 'explosion', damage: 34, radius: 4.6 }],
     craterRadius: 3.0,
     craterDepth: 0.9,
@@ -370,19 +395,15 @@ const SPECS = {
     gravityScale: 0.86,
     uiColor: '#9fdcff',
     uses: 3,
-    // Tuning note: the lock is pure pursuit (the heading is retargeted every
-    // fixed step), so `turnRate` only bites during the first correction and the
-    // aim lead stays at zero. Misses still happen when the shot itself falls
-    // short, which keeps the round from being a guaranteed hit.
-    homing: Object.freeze({
+    homing: {
       captureRadius: 40,
       turnRate: 4.2,
       duration: 3.4,
       startDelay: 0.28,
       aimLift: 0,
-      maxLead: 12,
       minSpeed: 18,
-    }),
+      acceleration: 18,
+    },
     score: { weight: 1.08 },
     stats: Object.freeze({ damage: 34 }),
     presentation: {
@@ -394,6 +415,52 @@ const SPECS = {
     },
     ai: Object.freeze({ role: 'ranged', cost: 0.08, preferWhen: 'far' }),
   },
+  homingmissile: terrainRound({
+    id: 'homingmissile', name: 'ПИКИРУЮЩАЯ РАКЕТА', code: 'HM-1',
+    description: 'Пролетев над танком, сбрасывает горизонтальную скорость и падает прямо вниз. Стреляйте навесом, чтобы обойти стену.',
+    trigger: 'over-target', triggerOptions: { radius: 0.8, clearance: 3, verticalSpeed: -16 },
+    damage: 38, radius: 4.5, craterRadius: 2.8, craterDepth: 0.9,
+    color: 0xd4e5ff, role: 'ranged',
+  }),
+  zapper: precisionRound({
+    id: 'zapper', name: 'РАЗРЯДНИК', code: 'ZP-40',
+    description: 'Вблизи цели выпускает направленный луч на 40 единиц урона. Стена или склон перекрывают луч.',
+    trigger: 'proximity', triggerOptions: { radius: 12, armTime: 0.2, beam: true },
+    damage: 40, fixed: true, color: 0xbba7ff,
+    presentation: { beam: { width: 0.14, life: 0.5 }, audioProfile: 'seeker' },
+  }),
+  sniperrifle: precisionRound({
+    id: 'sniperrifle', name: 'СНАЙПЕРСКАЯ ПУШКА', code: 'SR-1',
+    description: 'Только прямое попадание наносит урон и отбрасывает танк. Даже близкий промах не даёт очков.',
+    damage: 63, speedFactor: 1.16, color: 0xffddaa,
+    payload: [{ type: 'impulse', directOnly: true, horizontal: 13, vertical: 7 }],
+    score: { weight: 1.2 },
+  }),
+  cannonball: precisionRound({
+    id: 'cannonball', name: 'ПУШЕЧНОЕ ЯДРО', code: 'CB-1', flight: 'skip',
+    description: 'Стальное ядро отскакивает от грунта, затем катится по нему. Урон только при столкновении с танком.',
+    damage: 52, color: 0xb3bfd0, scale: 1.25,
+    bounce: { count: 2, restitution: 0.44, friction: 0.82, skin: 0.06 },
+    roll: { distance: 25, maxSlope: 0.8, skin: 0.34 },
+    presentation: { sphere: true, audioProfile: 'heavy' },
+    ai: { role: 'ground', preferWhen: 'near' },
+  }),
+  tracer: precisionRound({
+    id: 'tracer', name: 'ТРАССЕР', code: 'TR-5',
+    description: 'Пять безвредных трассеров проверяют соседние углы. На следующем ходу появится поправка для одиночного выстрела с той же мощностью.',
+    launch: { count: 5, elevationSpread: 2 },
+    payload: [{ type: 'tracer', color: 0xfff2a2, life: 2.5, referenceAmmo: 'standard' }],
+    color: 0xfff2a2, scale: 0.58, score: { weight: 0 },
+    presentation: { audioProfile: 'barrage' },
+    ai: { role: 'recon', preferWhen: 'recon' },
+  }),
+  laser: precisionRound({
+    id: 'laser', name: 'ЛАЗЕР', code: 'LS-1', delivery: 'hitscan', flight: 'straight',
+    description: 'Мгновенный луч из ствола наносит фиксированный урон. Наводите ствол прямо на корпус. Рельеф останавливает луч, мощность не влияет на него.',
+    damage: 48, fixed: true, color: 0x8df8ff, uses: 1,
+    aim: { minElevation: -15 },
+    presentation: { beam: { width: 0.2, life: 0.6 }, audioProfile: 'laser' },
+  }),
   shrapnel: {
     id: 'shrapnel',
     flight: 'ballistic',
@@ -577,6 +644,12 @@ export const AMMO_ORDER = Object.freeze([
   'homingworm',
   'jackhammer',
   'cruiser',
+  'homingmissile',
+  'zapper',
+  'sniperrifle',
+  'cannonball',
+  'tracer',
+  'laser',
 ]);
 
 /** Everything that may show up in a hand. Grows with every new weapon. */
@@ -608,6 +681,12 @@ export const HAND_POOL = Object.freeze(
     'homingworm',
     'jackhammer',
     'cruiser',
+    'homingmissile',
+    'zapper',
+    'sniperrifle',
+    'cannonball',
+    'tracer',
+    'laser',
   ].filter((id) => Object.prototype.hasOwnProperty.call(AMMO, id)),
 );
 

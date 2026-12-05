@@ -297,6 +297,28 @@ export class Effects {
     this.addTransient({ object: new THREE.Line(geometry, material), life, endScale: 1, disposeObject: true });
   }
 
+  beam({ from, to, color, width, life }) {
+    const start = new THREE.Vector3(from.x, from.y, from.z);
+    const end = new THREE.Vector3(to.x, to.y, to.z);
+    const axis = end.clone().sub(start);
+    const length = axis.length();
+    if (!length) return;
+
+    axis.normalize();
+    for (const layer of [{ radius: width * 0.35, color: 0xffffff, opacity: 0.95 }, { radius: width, color, opacity: 0.45 }]) {
+      const geometry = new THREE.CylinderGeometry(layer.radius, layer.radius, length, 8, 1, true);
+      const material = new THREE.MeshBasicMaterial({
+        color: layer.color, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      });
+      const beam = new THREE.Mesh(geometry, material);
+      beam.position.copy(start).lerp(end, 0.5);
+      beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+      this.addTransient({ object: beam, life, endScale: 1, startOpacity: layer.opacity, disposeObject: true });
+    }
+    this.makeFlashSprite(end, color, 0.4, 2.6, life * 0.55, 0.7);
+  }
+
   airburst({ position, color = 0x9bf6e1 }) {
     this.makeFlashSprite(position, color, 0.8, 4.4, 0.24, 0.9);
     this.makeFlashSprite(position, 0xffffff, 0.25, 1.8, 0.18, 1);
