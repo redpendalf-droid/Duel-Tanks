@@ -24,9 +24,8 @@ function ammoCard(ammo, index, inventory) {
     <button class="ammo-card" type="button" data-ammo="${ammo.id}" data-slot="${slot}" ${slot ? `aria-keyshortcuts="${slot}"` : ''} style="--ammo-accent:${ammo.uiColor}" aria-pressed="false">
       ${slot ? `<kbd class="ammo-card__index">${slot}</kbd>` : ''}
       <span class="ammo-card__code">${ammo.code}</span>
-      <span class="ammo-card__name">${ammo.name}</span>
+      <span class="ammo-card__name" title="${ammo.name}">${ammo.name}</span>
       <span class="ammo-card__count" data-count>${count}</span>
-      <span class="ammo-card__rule"></span>
       <span class="ammo-card__meter"><i style="width:${ammo.stats.damage}%"></i></span>
       <span class="ammo-card__foot"><span>УРОН</span><b>${ammo.stats.damage}</b></span>
     </button>`;
@@ -161,7 +160,7 @@ function tankCard(side, identity) {
       </div>
       ${healthBar(side)}
       <footer class="tank-card__footer">
-        <span>${identity.role}</span>
+        <span class="tank-card__crew">${identity.role}</span>
         <span class="tank-card__score" data-score="${side}"><small>ОЧКИ</small><b data-score-value>0</b></span>
         <span class="tank-card__state" data-tank-state>ОЖИДАНИЕ</span>
       </footer>
@@ -254,8 +253,8 @@ export class HUD {
                 <button class="move-step" type="button" data-move="1" aria-label="Шаг вперёд" title="Шаг вперёд (→)">
                   ${ICONS.stepForward}
                 </button>
+                <div class="move-panel__pips" id="move-pips" aria-hidden="true"></div>
               </div>
-              <div class="move-panel__pips" id="move-pips" aria-hidden="true"></div>
               <button class="move-ready" type="button" id="move-ready" disabled>К ПРИЦЕЛУ</button>
             </div>
           </div>
@@ -265,31 +264,32 @@ export class HUD {
               <span>ОГНЕВОЙ РАСЧЁТ</span>
               <small class="solution-state" id="solution-state">РЕШЕНИЕ ГОТОВО</small>
             </div>
-            <div class="control-grid">
-              <label class="control">
-                <span class="control__label"><span>УГОЛ ВОЗВЫШЕНИЯ</span><b id="angle-value">49°</b></span>
-                <input type="range" id="elevation" min="${BALLISTICS.minElevation}" max="${BALLISTICS.maxElevation}" step="1" value="${BALLISTICS.initialElevation}" aria-label="Угол возвышения" />
-                <span class="control__scale"><i></i><span id="elevation-min-label">08°</span><span>82°</span></span>
-              </label>
-              <label class="control">
-                <span class="control__label"><span>МОЩНОСТЬ ВЫСТРЕЛА</span><b id="power-value">66</b></span>
-                <input type="range" id="power" min="${BALLISTICS.minPower}" max="${BALLISTICS.maxPower}" step="1" value="${BALLISTICS.initialPower}" aria-label="Мощность выстрела" />
-                <span class="control__scale"><i></i><span>30</span><span>100</span></span>
-              </label>
-              <label class="control control--azimuth">
-                <span class="control__label"><span>АЗИМУТ</span><b id="azimuth-value">+0.0°</b></span>
-                <input type="range" id="azimuth" min="${BALLISTICS.minAzimuth}" max="${BALLISTICS.maxAzimuth}" step="${BALLISTICS.azimuthIncrement}" value="${BALLISTICS.initialAzimuth}" aria-label="Азимут" />
-                <span class="control__scale control__scale--center"><span>−10°</span><i></i><span>+10°</span></span>
-              </label>
-            </div>
-            <div class="fire-row">
-              <div class="fire-hint"><kbd>ПРОБЕЛ</kbd><span>ПОДТВЕРДИТЬ ЗАЛП</span></div>
-              <button class="fire-button" type="button" id="fire-button">
-                <span class="fire-button__sweep"></span>
-                <span class="fire-button__main">FIRE</span>
-                <span class="fire-button__sub">ОГОНЬ</span>
-                <span class="fire-button__corners"></span>
-              </button>
+            <div class="fire-body">
+              <div class="control-grid">
+                <label class="control">
+                  <span class="control__label"><span>УГОЛ ВОЗВЫШЕНИЯ</span><b id="angle-value">49°</b></span>
+                  <input type="range" id="elevation" min="${BALLISTICS.minElevation}" max="${BALLISTICS.maxElevation}" step="1" value="${BALLISTICS.initialElevation}" aria-label="Угол возвышения" />
+                  <span class="control__scale"><i></i><span id="elevation-min-label">08°</span><span>82°</span></span>
+                </label>
+                <label class="control">
+                  <span class="control__label"><span>МОЩНОСТЬ ВЫСТРЕЛА</span><b id="power-value">66</b></span>
+                  <input type="range" id="power" min="${BALLISTICS.minPower}" max="${BALLISTICS.maxPower}" step="1" value="${BALLISTICS.initialPower}" aria-label="Мощность выстрела" />
+                  <span class="control__scale"><i></i><span>30</span><span>100</span></span>
+                </label>
+                <label class="control control--azimuth">
+                  <span class="control__label"><span>АЗИМУТ</span><b id="azimuth-value">+0.0°</b></span>
+                  <input type="range" id="azimuth" min="${BALLISTICS.minAzimuth}" max="${BALLISTICS.maxAzimuth}" step="${BALLISTICS.azimuthIncrement}" value="${BALLISTICS.initialAzimuth}" aria-label="Азимут" />
+                  <span class="control__scale control__scale--center"><span>−10°</span><i></i><span>+10°</span></span>
+                </label>
+              </div>
+              <div class="fire-row">
+                <div class="fire-hint"><kbd>ПРОБЕЛ</kbd><span>ПОДТВЕРДИТЬ ЗАЛП</span></div>
+                <button class="fire-button" type="button" id="fire-button">
+                  <span class="fire-button__sweep"></span>
+                  <span class="fire-button__main">FIRE</span>
+                  <span class="fire-button__sub">ОГОНЬ</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -301,13 +301,15 @@ export class HUD {
               <div><span>ОЖИД. УРОН</span><b id="expected-damage">—</b></div>
               <div class="telemetry__walls" id="wall-cell"><span>СТЕНЫ</span><b id="wall-count">0</b></div>
             </div>
-            <p class="telemetry__note" id="solution-note">Дуга прогноза рассчитана тем же интегратором, что и полёт снаряда.</p>
-            <p id="tracer-hint" class="telemetry__tracer" role="status" hidden></p>
             <div class="telemetry__ammo">
               <span id="ammo-name">${getAmmo('standard').name}</span>
-              <p id="ammo-description">${getAmmo('standard').description}</p>
+              <p id="ammo-description" title="${getAmmo('standard').description}">${getAmmo('standard').description}</p>
             </div>
-            <div class="telemetry__status"><i></i><span id="prediction-status">ПРОГНОЗ АКТИВЕН</span></div>
+            <p id="tracer-hint" class="telemetry__tracer" role="status" hidden></p>
+            <div class="telemetry__status">
+              <i></i><span id="prediction-status">ПРОГНОЗ АКТИВЕН</span>
+              <em id="solution-note">Дуга прогноза рассчитана тем же интегратором, что и полёт снаряда.</em>
+            </div>
           </aside>
         </section>
 
@@ -988,7 +990,11 @@ export class HUD {
     this.updateRangeFill(this.inputs.elevation);
     this.q('#ammo-code').textContent = ammo.code;
     this.q('#ammo-name').textContent = ammo.name;
-    this.q('#ammo-description').textContent = ammo.description;
+    const description = this.q('#ammo-description');
+    description.textContent = ammo.description;
+    // The deck keeps the description to two lines, so the full text stays
+    // available as a tooltip instead of being silently cut off.
+    description.title = ammo.description;
     this.root.style.setProperty('--ammo-accent', ammo.uiColor);
     this.q('#expected-damage').style.color = ammo.uiColor;
   }
