@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1113" />
+    <meta
+      name="description"
+      content="Tactical Tank Combat — тактическая пошаговая артиллерийская дуэль в 2.5D на Three.js."
+    />
+    <title>Tactical Tank Combat — 2.5D Artillery Duel</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b1512'/%3E%3Cpath d='M7 9l9 7-9 7z' fill='%2358e0c0'/%3E%3Ccircle cx='23' cy='16' r='3' fill='%23ffd27a'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <div id="game" class="game-viewport" aria-label="Игровая сцена"></div>
+      <div id="ui" class="ui-layer"></div>
+      <div class="fx-vignette" aria-hidden="true"></div>
+      <div class="fx-grain" aria-hidden="true"></div>
+      <div id="boot" class="boot-screen">
+        <div class="boot-screen__mark">
+          <span class="boot-screen__bracket"></span>
+          <span class="boot-screen__title">TACTICAL TANK COMBAT</span>
+          <span class="boot-screen__bar"><i></i></span>
+          <span class="boot-screen__hint">ИНИЦИАЛИЗАЦИЯ ТАКТИЧЕСКОГО КОМПЛЕКСА</span>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,449 @@
+import * as THREE from 'three';
+import { BALLISTICS } from '../core/GameConfig.js';
+import {
+  createBombletStates,
+  createProjectileState,
+  findCollision,
+  shouldSplitCluster,
+  stepProjectile,
+} from '../gameplay/Ballistics.js';
+import { createRadialGlowTexture } from './TextureFactory.js';
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _velocity = new THREE.Vector3();
+const _position = new THREE.Vector3();
+const _muzzle = new THREE.Vector3();
+
+let projectileId = 0;
+
+class Volley {
+  constructor({ ownerTank, ammo, onComplete, onImpact, prediction }) {
+    this.id = ++projectileId;
+    this.ownerTank = ownerTank;
+    this.ammo = ammo;
+    this.projectiles = new Set();
+    this.impacts = [];
+    this.onComplete = onComplete;
+    this.onImpact = onImpact;
+    this.prediction = prediction;
+    this.done = false;
+    this.splitting = false;
+    this.startedAt = performance.now();
+  }
+
+  add(projectile) {
+    projectile.volley = this;
+    this.projectiles.add(projectile);
+  }
+
+  remove(projectile) {
+    this.projectiles.delete(projectile);
+    if (!this.splitting && this.projectiles.size === 0) this.finish();
+  }
+
+  recordImpact(impact) {
+    this.impacts.push(impact);
+    this.onImpact?.(impact, this);
+  }
+
+  finish() {
+    if (this.done) return;
+    this.done = true;
+    this.onComplete?.({
+      volley: this,
+      impacts: this.impacts,
+      prediction: this.prediction,
+      owner: this.ownerTank,
+      ammo: this.ammo,
+    });
+  }
+}
+
+class Projectile {
+  constructor({
+    system,
+    volley,
+    ammo,
+    state,
+    ownerTank,
+    isBomblet = false,
+    prediction = null,
+  }) {
+    this.system = system;
+    this.volley = volley;
+    this.ammo = ammo;
+    this.state = state;
+    this.ownerTank = ownerTank;
+    this.isBomblet = isBomblet;
+    this.prediction = prediction;
+    this.active = true;
+    // A bomblet is already a fragment: it must never split again.
+    this.hasSplit = isBomblet;
+    this.accumulator = 0;
+    this.trailDistance = 0;
+    this.lastTrailPosition = new THREE.Vector3(state.position.x, state.position.y, state.position.z);
+    this.smokeTimer = 0;
+    this.visual = this.createVisual();
+    this.visual.position.set(state.position.x, state.position.y, state.position.z);
+    system.scene.add(this.visual);
+    this.pathTimer = 0;
+    this.pathCount = 0;
+    this.pathPositions = new Float32Array(512 * 3);
+    this.pathGeometry = new THREE.BufferGeometry();
+    this.pathAttribute = new THREE.BufferAttribute(this.pathPositions, 3);
+    this.pathAttribute.setUsage(THREE.DynamicDrawUsage);
+    this.pathGeometry.setAttribute('position', this.pathAttribute);
+    this.pathGeometry.setDrawRange(0, 0);
+    this.pathLine = new THREE.Line(
+      this.pathGeometry,
+      new THREE.LineBasicMaterial({
+        color: this.ammo.trailColor,
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.pathLine.frustumCulled = false;
+    this.pathLine.renderOrder = 6;
+    this.visual.userData.trail = this.pathLine;
+    system.scene.add(this.pathLine);
+    this.pushPathPoint(this.state.position);
+  }
+
+  pushPathPoint(position) {
+    if (this.pathCount >= 512) return;
+    this.pathPositions[this.pathCount * 3] = position.x;
+    this.pathPositions[this.pathCount * 3 + 1] = position.y;
+    this.pathPositions[this.pathCount * 3 + 2] = position.z;
+    this.pathCount += 1;
+    this.pathGeometry.setDrawRange(0, this.pathCount);
+    this.pathAttribute.needsUpdate = true;
+  }
+
+  createVisual() {
+    const group = new THREE.Group();
+    const scale = this.ammo.projectileScale ?? 1;
+    const isBomblet = this.isBomblet;
+    const size = (isBomblet ? 0.24 : 0.32) * scale;
+
+    const material = new THREE.MeshStandardMaterial({
+      color: this.ammo.shellColor,
+      emissive: this.ammo.shellColor,
+      emissiveIntensity: isBomblet ? 2.2 : 3.2,
+      roughness: 0.24,
+      metalness: 0.58,
+      toneMapped: true,
+    });
+    const shell = new THREE.Mesh(
+      new THREE.CapsuleGeometry(size * 0.42, size * 2.3, 4, 8),
+      material,
+    );
+    shell.castShadow = false;
+    group.add(shell);
+
+    const glowMaterial = new THREE.SpriteMaterial({
+      map: this.system.glowTexture,
+      color: this.ammo.trailColor,
+      transparent: true,
+      opacity: isBomblet ? 0.55 : 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const glow = new THREE.Sprite(glowMaterial);
+    glow.scale.setScalar(isBomblet ? 1.25 : 2.6);
+    group.add(glow);
+    group.userData.shell = shell;
+    return group;
+  }
+
+  orientVisual() {
+    _velocity.set(this.state.velocity.x, this.state.velocity.y, this.state.velocity.z);
+    if (_velocity.lengthSq() > 0.0001) {
+      _velocity.normalize();
+      this.visual.quaternion.setFromUnitVectors(UP, _velocity);
+    }
+    this.visual.position.set(this.state.position.x, this.state.position.y, this.state.position.z);
+  }
+
+  update(dt) {
+    if (!this.active) return;
+    this.accumulator += dt;
+    const fixed = BALLISTICS.fixedStep;
+    let iterations = 0;
+    while (this.accumulator >= fixed && this.active && iterations < 90) {
+      this.accumulator -= fixed;
+      iterations += 1;
+      stepProjectile(this.state, fixed);
+
+      const collision = findCollision(this.state, this.system.collisionContext, this.ownerTank.id);
+      if (collision) {
+        this.impact(collision);
+        return;
+      }
+
+      if (shouldSplitCluster(this.state, this.ammo, this.hasSplit)) {
+        this.split();
+        return;
+      }
+
+      // Tracer puffs are emitted by travelled distance, not framerate.
+      _position.set(this.state.position.x, this.state.position.y, this.state.position.z);
+      this.pathTimer += fixed;
+      if (this.pathTimer >= 0.07) {
+        this.pathTimer = 0;
+        this.pushPathPoint(_position);
+      }
+      const distance = _position.distanceTo(this.lastTrailPosition);
+      this.trailDistance += distance;
+      this.lastTrailPosition.copy(_position);
+      if (this.trailDistance > (this.ammo.kind === 'heavy' ? 1.5 : 1.1)) {
+        this.trailDistance = 0;
+        this.system.effects.trail(
+          _position.clone(),
+          this.ammo.trailColor,
+          this.isBomblet ? 0.58 : this.ammo.projectileScale ?? 1,
+          this.isBomblet ? 0.32 : 0.48,
+        );
+        if (this.ammo.kind === 'heavy' && !this.isBomblet) {
+          this.smokeTimer += 1;
+          if (this.smokeTimer % 3 === 0) {
+            this.system.effects.smoke({
+              position: _position.clone(),
+              velocity: new THREE.Vector3(0, 0.2, 0),
+              size: 0.3,
+              life: 1.3,
+              opacity: 0.1,
+              color: 0x8b8577,
+            });
+          }
+        }
+      }
+      if (this.state.time > BALLISTICS.maxFlightTime) {
+        this.expire();
+        return;
+      }
+    }
+    this.orientVisual();
+  }
+
+  split() {
+    if (!this.active) return;
+    this.hasSplit = true;
+    this.active = false;
+    _position.set(this.state.position.x, this.state.position.y, this.state.position.z);
+    this.system.effects.airburst({ position: _position.clone(), color: this.ammo.trailColor });
+    this.system.removeVisual(this.visual);
+
+    const states = createBombletStates(this.state, this.state.velocity, this.ammo.bombletCount ?? 5);
+    this.volley.splitting = true;
+    this.volley.remove(this);
+    for (const state of states) {
+      const bomblet = new Projectile({
+        system: this.system,
+        volley: this.volley,
+        ammo: this.ammo,
+        state,
+        ownerTank: this.ownerTank,
+        isBomblet: true,
+      });
+      this.volley.add(bomblet);
+      this.system.projectiles.push(bomblet);
+    }
+    this.volley.splitting = false;
+    if (this.volley.projectiles.size === 0) this.volley.finish();
+  }
+
+  impact(collision) {
+    if (!this.active) return;
+    this.active = false;
+    this.system.removeVisual(this.visual);
+
+    const impact = {
+      point: { ...collision.point },
+      type: collision.type,
+      tankId: collision.tankId ?? null,
+      time: this.state.time,
+      ammoId: this.ammo.id,
+      isBomblet: this.isBomblet,
+      dud: false,
+    };
+
+    if (collision.type === 'out') {
+      this.volley.remove(this);
+      return;
+    }
+
+    if (this.ammo.kind === 'cluster' && !this.isBomblet) {
+      // A cluster shell that hits terrain before apex is a dud.
+      impact.dud = true;
+      _position.set(collision.point.x, collision.point.y, collision.point.z);
+      this.system.effects.smoke({
+        position: _position.clone(),
+        velocity: new THREE.Vector3(0, 0.8, 0),
+        size: 0.4,
+        life: 1.4,
+        opacity: 0.2,
+        color: 0x847e6e,
+      });
+      impact.summary = {
+        totalDamage: 0,
+        hits: [],
+        destroyed: [],
+        crater: false,
+        dud: true,
+      };
+      this.volley.recordImpact(impact);
+      this.volley.remove(this);
+      return;
+    }
+
+    const summary = this.system.combat.resolveExplosion({
+      position: collision.point,
+      ammo: this.ammo,
+      ownerTank: this.ownerTank,
+      impactType: collision.type,
+      directTankId: collision.tankId ?? null,
+      source: this,
+    });
+    impact.summary = summary;
+    this.volley.recordImpact(impact);
+    this.volley.remove(this);
+  }
+
+  expire() {
+    if (!this.active) return;
+    this.active = false;
+    this.system.removeVisual(this.visual);
+    this.volley.recordImpact({
+      point: {
+        x: this.state.position.x,
+        y: this.state.position.y,
+        z: this.state.position.z,
+      },
+      type: 'expired',
+      time: this.state.time,
+      ammoId: this.ammo.id,
+      summary: { totalDamage: 0, hits: [], destroyed: [], crater: false, expired: true },
+    });
+    this.volley.remove(this);
+  }
+
+  dispose() {
+    this.system.removeVisual(this.visual);
+  }
+}
+
+export class ProjectileSystem {
+  constructor({ scene, terrain, tanks, effects, combat }) {
+    this.scene = scene;
+    this.terrain = terrain;
+    this.tanks = tanks;
+    this.effects = effects;
+    this.combat = combat;
+    this.projectiles = [];
+    this.volleys = [];
+    this.glowTexture = createRadialGlowTexture(128);
+    this.collisionContext = {
+      terrain: this.terrain,
+      tanks: this.tanks,
+    };
+  }
+
+  removeVisual(visual) {
+    const trail = visual.userData?.trail;
+    if (trail) {
+      this.scene.remove(trail);
+      trail.geometry.dispose();
+      trail.material.dispose();
+    }
+    this.scene.remove(visual);
+    visual.traverse((child) => {
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) child.material.forEach((material) => material.dispose());
+        else child.material.dispose();
+      }
+    });
+  }
+
+  launch({ shot, ammo, ownerTank, prediction = null, onImpact = null, onComplete = null }) {
+    const volley = new Volley({
+      ownerTank,
+      ammo,
+      onComplete,
+      onImpact,
+      prediction,
+    });
+    this.volleys.push(volley);
+    this.combat.activeVolleys.add(volley);
+
+    const gravity = (shot.gravity ?? 26) * (ammo.gravityScale ?? 1);
+    const state = createProjectileState({
+      position: shot.position,
+      direction: shot.direction,
+      speed: shot.speed,
+      gravity,
+    });
+    const projectile = new Projectile({
+      system: this,
+      volley,
+      ammo,
+      state,
+      ownerTank,
+      prediction,
+    });
+    volley.add(projectile);
+    this.projectiles.push(projectile);
+    return volley;
+  }
+
+  update(dt) {
+    for (const projectile of [...this.projectiles]) {
+      if (!projectile.active) continue;
+      projectile.update(dt);
+    }
+    this.projectiles = this.projectiles.filter((projectile) => projectile.active);
+    this.volleys = this.volleys.filter((volley) => !volley.done);
+    for (const volley of this.volleys) {
+      this.combat.activeVolleys.add(volley);
+    }
+    for (const volley of [...this.combat.activeVolleys]) {
+      if (volley.done) this.combat.activeVolleys.delete(volley);
+    }
+  }
+
+  getFocusPoint() {
+    for (const projectile of this.projectiles) {
+      if (projectile.active) {
+        return new THREE.Vector3(
+          projectile.state.position.x,
+          projectile.state.position.y,
+          projectile.state.position.z,
+        );
+      }
+    }
+    return null;
+  }
+
+  getActiveCount() {
+    return this.projectiles.length;
+  }
+
+  clear() {
+    for (const projectile of this.projectiles) {
+      projectile.active = false;
+      this.removeVisual(projectile.visual);
+    }
+    this.projectiles.length = 0;
+    this.volleys.length = 0;
+    this.combat?.activeVolleys.clear();
+  }
+
+  dispose() {
+    this.clear();
+    this.glowTexture.dispose();
+  }
+}

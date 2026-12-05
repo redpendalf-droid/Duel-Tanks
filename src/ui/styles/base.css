@@ -1,0 +1,222 @@
+:root {
+  color-scheme: dark;
+  --ink: #edf5ef;
+  --ink-dim: #a7bcb4;
+  --ink-faint: #6d837b;
+  --bg-deep: #07100e;
+  --panel: rgba(9, 20, 17, 0.82);
+  --panel-solid: #0b1714;
+  --line: rgba(151, 208, 189, 0.18);
+  --line-strong: rgba(151, 208, 189, 0.36);
+  --player: #58e0c0;
+  --player-soft: rgba(88, 224, 192, 0.16);
+  --enemy: #ff7a45;
+  --enemy-soft: rgba(255, 122, 69, 0.16);
+  --gold: #ffd27a;
+  --danger: #ff5d4d;
+  --font: 'Exo 2', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'Exo 2', 'Consolas', monospace;
+  --ui-radius: 2px;
+  font-synthesis: none;
+  text-rendering: geometricPrecision;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg-deep);
+  color: var(--ink);
+  font-family: var(--font);
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 1px solid var(--player);
+  outline-offset: 3px;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+#game {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.ui-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.ui-layer button,
+.ui-layer input,
+.ui-layer .start-screen,
+.ui-layer .result-screen,
+.ui-layer .help-modal {
+  pointer-events: auto;
+}
+
+.fx-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 46%, transparent 48%, rgba(3, 8, 7, 0.24) 76%, rgba(2, 6, 5, 0.62) 100%),
+    linear-gradient(180deg, rgba(2, 8, 7, 0.32) 0%, transparent 15%, transparent 82%, rgba(2, 7, 6, 0.4) 100%);
+}
+
+.fx-grain {
+  position: absolute;
+  inset: -20%;
+  z-index: 9;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.7'/%3E%3C/svg%3E");
+  animation: grain-shift 0.9s steps(2) infinite;
+}
+
+@keyframes grain-shift {
+  0% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(-2%, 1%, 0); }
+  50% { transform: translate3d(1%, -2%, 0); }
+  75% { transform: translate3d(2%, 2%, 0); }
+  100% { transform: translate3d(-1%, -1%, 0); }
+}
+
+.boot-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(19, 46, 38, 0.55), transparent 48%),
+    #050b09;
+  transition: opacity 0.7s ease, visibility 0.7s ease;
+}
+
+.boot-screen.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.boot-screen__mark {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: min(440px, 80vw);
+  color: var(--player);
+}
+
+.boot-screen__bracket {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border: 1px solid rgba(88, 224, 192, 0.45);
+  transform: rotate(45deg);
+}
+
+.boot-screen__bracket::before,
+.boot-screen__bracket::after {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border: 1px solid rgba(88, 224, 192, 0.3);
+}
+
+.boot-screen__bracket::after {
+  inset: 21px;
+  background: var(--player);
+  box-shadow: 0 0 22px rgba(88, 224, 192, 0.8);
+}
+
+.boot-screen__title {
+  margin-top: 16px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.36em;
+  color: var(--ink);
+}
+
+.boot-screen__bar {
+  position: relative;
+  width: 100%;
+  height: 1px;
+  margin-top: 4px;
+  overflow: hidden;
+  background: rgba(88, 224, 192, 0.15);
+}
+
+.boot-screen__bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  background: var(--player);
+  box-shadow: 0 0 12px rgba(88, 224, 192, 0.8);
+  animation: boot-load 1.15s cubic-bezier(0.6, 0, 0.4, 1) infinite;
+}
+
+.boot-screen__hint {
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--ink-faint);
+}
+
+@keyframes boot-load {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(290%); }
+}
+
+::selection {
+  background: var(--player);
+  color: #04100c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

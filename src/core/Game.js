@@ -1,0 +1,919 @@
+import * as THREE from 'three';
+import { BALLISTICS, COMBAT, IDENTITIES, TURN, WORLD } from './GameConfig.js';
+import { clamp } from './MathUtils.js';
+import { EventBus } from './EventBus.js';
+import { AMMO, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
+import { simulateShot } from '../gameplay/Ballistics.js';
+import { CombatSystem } from '../gameplay/CombatSystem.js';
+import { AIController } from '../gameplay/AIController.js';
+import { PlayerController } from '../gameplay/PlayerController.js';
+import { AudioManager } from '../audio/AudioManager.js';
+import { Tank } from '../world/Tank.js';
+import { World } from '../world/World.js';
+import { ProjectileSystem } from '../world/ProjectileSystem.js';
+import { HUD } from '../ui/HUD.js';
+
+const _screen = new THREE.Vector3();
+
+/**
+ * Match flow, turn ownership, player commands, AI scheduling and the debug API.
+ * Rendering, physics and UI remain independently testable modules.
+ */
+export class Game {
+  constructor({ container, uiRoot }) {
+    this.container = container;
+    this.uiRoot = uiRoot;
+    this.bus = new EventBus();
+    this.world = new World(container);
+    this.audio = new AudioManager();
+
+    this.player = new Tank({
+      scene: this.world.scene,
+      terrain: this.world.terrain,
+      identity: IDENTITIES.player,
+      side: 'player',
+      id: 'player',
+      x: -WORLD.tankX,
+      z: WORLD.tankZ,
+      facingSign: 1,
+    });
+    this.enemy = new Tank({
+      scene: this.world.scene,
+      terrain: this.world.terrain,
+      identity: IDENTITIES.enemy,
+      side: 'enemy',
+      id: 'enemy',
+      x: WORLD.tankX,
+      z: WORLD.tankZ,
+      facingSign: -1,
+    });
+    this.tanks = [this.player, this.enemy];
+
+    this.combat = new CombatSystem({
+      terrain: this.world.terrain,
+      tanks: this.tanks,
+      effects: this.world.effects,
+      scenery: this.world.scenery,
+      bus: this.bus,
+    });
+    this.projectiles = new ProjectileSystem({
+      scene: this.world.scene,
+      terrain: this.world.terrain,
+      tanks: this.tanks,
+      effects: this.world.effects,
+      combat: this.combat,
+    });
+    this.ai = new AIController({
+      shooter: this.enemy,
+      target: this.player,
+      terrain: this.world.terrain,
+      combat: this.combat,
+      tanks: this.tanks,
+      difficulty: 0.73,
+    });
+
+    this.playerAim = {
+      elevation: BALLISTICS.initialElevation,
+      power: BALLISTICS.initialPower,
+      azimuth: BALLISTICS.initialAzimuth,
+    };
+    this.selectedAmmo = 'standard';
+    this.state = 'menu';
+    this.turn = 1;
+    this.activeSide = 'player';
+    this.timers = [];
+    this.currentVolley = null;
+    this.lastVolley = null;
+    this.lastPrediction = null;
+    this.currentSolution = null;
+    this.predictionDirty = true;
+    this.predictionTimer = 0;
+    this.hudSyncTimer = 0;
+    this.elapsed = 0;
+    this.lastTimestamp = performance.now();
+    this.running = true;
+    this.disposed = false;
+    this.outcome = null;
+    this.stats = this.createStats();
+
+    const params = new URLSearchParams(window.location.search);
+    this.testMode = params.get('test') === '1';
+    this.timeScale = this.testMode ? 2.5 : 1;
+    this.delayScale = this.testMode ? TURN.testDelayScale : 1;
+
+    this.hud = new HUD({
+      root: uiRoot,
+      bus: this.bus,
+      player: this.player,
+      enemy: this.enemy,
+      actions: {
+        start: () => this.startBattle(),
+        restart: () => this.restartBattle(),
+        fire: () => this.firePlayer(),
+        selectAmmo: (id) => this.selectAmmo(id),
+        setControl: (key, value) => this.setControl(key, value),
+        adjust: (delta) => this.adjustControls(delta),
+        toggleMute: (muted) => this.audio.setMuted(muted),
+      },
+      projectToScreen: (point) => this.projectToScreen(point),
+    });
+
+    this.playerController = new PlayerController({
+      actions: {
+        fire: () => this.firePlayer(),
+        selectAmmo: (id) => this.selectAmmo(id),
+        adjust: (delta) => this.adjustControls(delta),
+      },
+      isEnabled: () => this.canPlayerAct(),
+      isTyping: (event) => {
+        const tag = event.target?.tagName;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      },
+    });
+
+    this.bus.on('tank:damaged', (payload) => this.onTankDamaged(payload));
+    this.bus.on('tank:destroyed', (payload) => this.onTankDestroyed(payload));
+
+    this.hud.setMuted(this.audio.muted);
+    this.hud.setPhase('menu', { side: 'player', busy: false });
+    this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+    this.hud.setControlValues(this.playerAim);
+    this.syncHud(true);
+
+    this.frame = this.frame.bind(this);
+    this.animationFrame = requestAnimationFrame(this.frame);
+  }
+
+  createStats() {
+    return {
+      playerShots: 0,
+      playerHits: 0,
+      playerDirect: 0,
+      playerDamage: 0,
+      enemyShots: 0,
+      enemyHits: 0,
+      enemyDamage: 0,
+      damageTaken: 0,
+    };
+  }
+
+  canPlayerAct() {
+    return (
+      this.state === 'player_aim' &&
+      !this.hud.startVisible &&
+      !this.hud.helpModal.classList.contains('is-visible') &&
+      !this.hud.resultScreen.classList.contains('is-visible')
+    );
+  }
+
+  startBattle() {
+    // Enter on the start screen and a fast double click must not reset a battle
+    // that has already been launched.
+    if (this.state !== 'menu' && this.state !== 'game_over') return;
+    this.audio.unlock();
+    this.beginBattle();
+  }
+
+  beginBattle() {
+    // Leave the terminal state before startPlayerTurn(): its game-over guard
+    // would otherwise soft-lock every restart from the result screen.
+    this.state = 'menu';
+    this.clearTimers();
+    this.world.reset();
+    this.projectiles.clear();
+    this.combat.clear();
+    this.ai.reset();
+    this.player.reset();
+    this.enemy.reset();
+    this.player.setActive(true);
+    this.enemy.setActive(false);
+    this.turn = 1;
+    this.activeSide = 'player';
+    this.outcome = null;
+    this.stats = this.createStats();
+    this.playerAim = {
+      elevation: BALLISTICS.initialElevation,
+      power: BALLISTICS.initialPower,
+      azimuth: BALLISTICS.initialAzimuth,
+    };
+    this.selectedAmmo = 'standard';
+    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
+    this.enemy.setAim(BALLISTICS.initialElevation, 0, true);
+    this.currentVolley = null;
+    this.lastVolley = null;
+    this.currentSolution = null;
+    this.lastPrediction = null;
+    this.predictionDirty = true;
+    this.hud.reset();
+    this.hud.setMuted(this.audio.muted);
+    this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+    this.hud.setControlValues(this.playerAim);
+    this.world.cameraRig.reset();
+    this.startPlayerTurn(true);
+  }
+
+  restartBattle() {
+    this.audio.unlock();
+    this.audio.playUi();
+    this.beginBattle();
+  }
+
+  startPlayerTurn(initial = false) {
+    if (this.state === 'game_over') return;
+    this.clearTimers();
+    this.activeSide = 'player';
+    this.state = 'player_aim';
+    this.player.setActive(true);
+    this.enemy.setActive(false);
+    this.ensureSelectedAmmo();
+    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
+    this.hud.setTurn(this.turn, 'player');
+    this.hud.setPhase('player_aim', { side: 'player' });
+    this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+    this.hud.setControlValues(this.playerAim);
+    this.hud.showBanner(
+      'ТАКТИЧЕСКИЙ ХОД',
+      initial ? 'ВАШ ХОД' : 'ВАШ ХОД',
+      `ЗАЛП ${String(this.turn).padStart(2, '0')} · ЦЕЛЬ: ЦЕРБЕР`,
+      'player',
+      2200,
+    );
+    this.audio.playTurn('player');
+    this.predictionDirty = true;
+    this.predictionTimer = 0;
+    this.world.preview.hide();
+    this.updatePrediction(0, true);
+    this.syncHud(true);
+  }
+
+  startEnemyTurn() {
+    if (this.state === 'game_over' || !this.player.alive || !this.enemy.alive) return;
+    this.clearTimers();
+    this.activeSide = 'enemy';
+    this.state = 'enemy_thinking';
+    this.player.setActive(false);
+    this.enemy.setActive(true);
+    this.world.preview.hide();
+    this.hud.setTurn(this.turn, 'enemy');
+    this.hud.setPhase('enemy_thinking', { side: 'enemy' });
+    this.hud.showBanner('ПРОТИВНИК', 'ЦЕЛЬ ЗАХВАЧЕНА', 'РАСЧЁТ БАЛЛИСТИЧЕСКОГО РЕШЕНИЯ', 'enemy', 1900);
+    this.audio.playTurn('enemy');
+    this.schedule(TURN.aiThinkDelay / 1000, () => this.beginEnemySolution());
+  }
+
+  beginEnemySolution() {
+    if (this.state !== 'enemy_thinking' || !this.enemy.alive) return;
+    this.state = 'enemy_aiming';
+    this.hud.setPhase('enemy_aiming', {
+      side: 'enemy',
+      sub: 'ОРУДИЕ НАВОДИТСЯ · РАСЧЁТ',
+    });
+    this.schedule(0.12, () => {
+      if (this.state !== 'enemy_aiming' || !this.enemy.alive) return;
+      let plan;
+      try {
+        plan = this.ai.planShot();
+      } catch (error) {
+        console.error('AI planning failed', error);
+        plan = null;
+      }
+      if (!plan) {
+        plan = {
+          ammoId: 'standard',
+          elevation: 52,
+          power: 72,
+          azimuth: 0,
+          expectedDamage: 0,
+        };
+      }
+      if (!this.enemy.canUseAmmo(plan.ammoId)) {
+        plan.ammoId = 'standard';
+        plan.ammo = AMMO.standard;
+      }
+      this.enemyPlan = plan;
+      this.enemy.setAim(plan.elevation, plan.azimuth, false);
+      const ammo = getAmmo(plan.ammoId);
+      this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+      this.hud.log(`ПРОТИВНИК: ЗАРЯЖАЕТ ${ammo.code}`, 'danger');
+      this.hud.setPhase('enemy_aiming', {
+        side: 'enemy',
+        sub: `ОРУДИЕ НАВОДИТСЯ · ${ammo.code}`,
+      });
+      this.schedule(TURN.aiAimDuration / 1000, () => this.fireEnemy());
+    });
+  }
+
+  fireEnemy() {
+    if (this.state !== 'enemy_aiming' || !this.enemy.alive || !this.player.alive) return;
+    const plan = this.enemyPlan;
+    if (!plan) return;
+    let ammoId = plan.ammoId;
+    if (!this.enemy.canUseAmmo(ammoId)) ammoId = 'standard';
+    this.enemy.setAim(plan.elevation, plan.azimuth, true);
+    this.enemy.snapAim();
+    const solution = this.computeSolution(this.enemy, ammoId, {
+      elevation: plan.elevation,
+      power: plan.power,
+      azimuth: plan.azimuth,
+    });
+    if (!solution) return;
+
+    this.enemy.consumeAmmo(ammoId);
+    this.stats.enemyShots += 1;
+    this.state = 'enemy_firing';
+    this.hud.setPhase('enemy_firing', { side: 'enemy' });
+    this.hud.showBanner('ПРОТИВНИК', 'ОГОНЬ', 'ВХОДЯЩИЙ СНАРЯД · УКРЫТИЕ', 'danger', 1700);
+    this.enemy.setActive(true);
+    this.player.setActive(false);
+    this.launchVolley(this.enemy, solution);
+  }
+
+  computeSolution(tank, ammoId, aim) {
+    const ammo = getAmmo(ammoId);
+    if (!ammo) return null;
+    const muzzle = tank.getMuzzleState();
+    const speed = powerToSpeed(aim.power, ammo, BALLISTICS);
+    const shot = {
+      position: muzzle.origin,
+      direction: muzzle.direction,
+      speed,
+      gravity: WORLD.gravity,
+      ammo,
+    };
+    const prediction = simulateShot({
+      shot,
+      context: { terrain: this.world.terrain, tanks: this.tanks },
+      ignoreTankId: tank.id,
+      collect: true,
+      sampleEvery: 3,
+    });
+    return { ammo, ammoId, shot, prediction, muzzle, speed, aim };
+  }
+
+  launchVolley(owner, solution) {
+    const isPlayer = owner === this.player;
+    const muzzlePoint = new THREE.Vector3(
+      solution.muzzle.origin.x,
+      solution.muzzle.origin.y,
+      solution.muzzle.origin.z,
+    );
+    const direction = new THREE.Vector3(
+      solution.shot.direction.x,
+      solution.shot.direction.y,
+      solution.shot.direction.z,
+    );
+    this.world.effects.muzzleFlash({
+      position: muzzlePoint,
+      direction,
+      scale: solution.ammo.kind === 'heavy' ? 1.35 : solution.ammo.kind === 'cluster' ? 0.9 : 1,
+      color: solution.ammo.trailColor,
+    });
+    for (let i = 0; i < 5; i += 1) {
+      this.world.effects.smoke({
+        position: muzzlePoint
+          .clone()
+          .addScaledVector(direction, -1.4 - Math.random() * 1.8)
+          .add(new THREE.Vector3((Math.random() - 0.5) * 1.2, Math.random() * 0.5, (Math.random() - 0.5) * 0.8)),
+        velocity: new THREE.Vector3(
+          -direction.x * (1 + Math.random() * 2) + (Math.random() - 0.5),
+          0.5 + Math.random() * 1.2,
+          -direction.z * (1 + Math.random() * 1.5),
+        ),
+        size: 0.5 + Math.random() * 0.5,
+        life: 2.2 + Math.random() * 1.6,
+        opacity: 0.2,
+        color: 0x8c8979,
+      });
+    }
+    owner.recoil = 1;
+    owner.setActive(false);
+    this.world.cameraRig.addShake(solution.ammo.kind === 'heavy' ? 0.26 : 0.16);
+    this.audio.playShot(solution.ammo, isPlayer ? -0.28 : 0.28);
+    this.state = isPlayer ? 'player_firing' : 'enemy_firing';
+    this.hud.setPhase(this.state, { side: isPlayer ? 'player' : 'enemy' });
+
+    this.currentVolley = this.projectiles.launch({
+      shot: solution.shot,
+      ammo: solution.ammo,
+      ownerTank: owner,
+      prediction: solution.prediction,
+      onImpact: (impact) => this.handleImpactFeedback(impact, solution.ammo),
+      onComplete: (result) => this.handleVolleyComplete(result),
+    });
+  }
+
+  handleImpactFeedback(impact, ammo) {
+    if (!impact) return;
+    const pan = clamp(impact.point.x / WORLD.maxX, -0.8, 0.8);
+    if (impact.dud) {
+      this.audio.playImpact(pan);
+      return;
+    }
+    const destroyed = impact.summary?.destroyed?.length > 0;
+    const intensity = destroyed ? 1.55 : clamp(ammo.blastRadius / 5.2, 0.62, 1.4);
+    this.audio.playExplosion({ intensity, pan });
+    this.world.cameraRig.addShake(0.1 + ammo.blastRadius * 0.026 + (destroyed ? 0.35 : 0));
+  }
+
+  onTankDamaged(payload) {
+    if (payload.tank === this.player) {
+      this.audio.playAlarm();
+      this.world.cameraRig.addShake(payload.direct ? 0.3 : 0.18);
+    }
+  }
+
+  onTankDestroyed(payload) {
+    this.world.cameraRig.addShake(0.75);
+    const pan = payload.tank === this.player ? -0.4 : 0.4;
+    this.audio.playExplosion({ intensity: 1.7, pan });
+  }
+
+  handleVolleyComplete(result) {
+    this.lastVolley = result;
+    this.currentVolley = null;
+    this.world.cameraRig.setFlightFocus(null);
+    this.aggregateStats(result);
+    this.state = 'resolving';
+    this.hud.setPhase('resolving', { side: result.owner === this.player ? 'player' : 'enemy' });
+    this.predictionDirty = true;
+
+    const target = result.owner === this.player ? this.enemy : this.player;
+    let targetDamage = 0;
+    let targetHit = false;
+    let anyDestroyed = false;
+    for (const impact of result.impacts) {
+      const summary = impact.summary;
+      if (!summary) continue;
+      anyDestroyed = anyDestroyed || summary.destroyed.length > 0;
+      for (const hit of summary.hits) {
+        if (hit.tank === target) {
+          targetDamage += hit.amount;
+          targetHit = true;
+        }
+      }
+    }
+
+    if (!anyDestroyed) {
+      if (targetHit) {
+        this.hud.showBanner(
+          result.owner === this.player ? 'ЗАЛП' : 'ВХОДЯЩИЙ УРОН',
+          targetDamage > 0 ? `−${targetDamage} БРОНИ` : 'ПОПАДАНИЕ',
+          result.owner === this.player ? 'ЦЕЛЬ ПОВРЕЖДЕНА' : 'БРОНЯ ВЫДЕРЖАЛА',
+          result.owner === this.player ? 'success' : 'danger',
+          2100,
+        );
+      } else {
+        const dud = result.impacts.some((impact) => impact.dud);
+        const expired = result.impacts.some((impact) => impact.type === 'expired');
+        this.hud.showBanner(
+          'БАЛЛИСТИКА',
+          'ПРОМАХ',
+          result.impacts.length === 0
+            ? 'СНАРЯД ПОКИНУЛ СЕКТОР'
+            : dud
+              ? 'КАССЕТА НЕ РАСКРЫЛАСЬ'
+              : expired
+                ? 'СНАРЯД ПОТЕРЯН'
+                : 'СНАРЯД УШЁЛ В ГРУНТ',
+          'neutral',
+          1800,
+        );
+      }
+    }
+
+    // Adaptive aim relief belongs to the enemy commander only. Feed it the
+    // damage actually dealt to the player, not incidental self-damage.
+    if (result.owner === this.enemy) {
+      this.ai.notifyResult({ totalDamage: targetDamage });
+    }
+
+    const battleOver = !this.player.alive || !this.enemy.alive;
+    if (battleOver) {
+      this.schedule(TURN.gameOverDelay / 1000, () => this.finishBattle());
+    } else {
+      this.schedule(TURN.volleySettleDelay / 1000, () => this.switchTurn());
+    }
+    this.syncHud(true);
+  }
+
+  aggregateStats(result) {
+    const isPlayer = result.owner === this.player;
+    const target = isPlayer ? this.enemy : this.player;
+    let damage = 0;
+    let hitTarget = false;
+    let direct = false;
+    for (const impact of result.impacts) {
+      const summary = impact.summary;
+      if (!summary) continue;
+      for (const hit of summary.hits) {
+        if (hit.tank === target) {
+          damage += hit.amount;
+          hitTarget = true;
+          direct = direct || hit.direct;
+        }
+        if (hit.tank === this.player) {
+          this.stats.damageTaken += hit.amount;
+        }
+      }
+    }
+    if (isPlayer) {
+      this.stats.playerDamage += damage;
+      if (hitTarget) this.stats.playerHits += 1;
+      if (direct) this.stats.playerDirect += 1;
+    } else {
+      this.stats.enemyDamage += damage;
+      this.stats.enemyHits += hitTarget ? 1 : 0;
+    }
+  }
+
+  switchTurn() {
+    if (this.state === 'game_over') return;
+    if (!this.player.alive || !this.enemy.alive) {
+      this.finishBattle();
+      return;
+    }
+    this.turn += 1;
+    if (this.activeSide === 'player') {
+      this.startEnemyTurn();
+    } else {
+      this.startPlayerTurn(false);
+    }
+  }
+
+  finishBattle() {
+    if (this.state === 'game_over') return;
+    this.clearTimers();
+    this.state = 'game_over';
+    this.activeSide = 'none';
+    this.player.setActive(false);
+    this.enemy.setActive(false);
+    this.world.preview.hide();
+    this.hud.hideBanner();
+    this.hud.setPhase('game_over', { side: this.player.alive ? 'player' : 'enemy' });
+    const playerDead = !this.player.alive;
+    const enemyDead = !this.enemy.alive;
+    this.outcome = playerDead && enemyDead ? 'draw' : enemyDead ? 'victory' : 'defeat';
+    const focusTank = enemyDead ? this.enemy : this.player;
+    this.world.cameraRig.setDefeatFocus(focusTank.getDamageCenter());
+    if (this.outcome === 'victory') this.audio.playVictory();
+    else if (this.outcome === 'defeat') this.audio.playDefeat();
+    this.syncHud(true);
+    this.schedule(TURN.gameOverDelay / 1000, () => this.showResult());
+  }
+
+  showResult() {
+    const accuracy =
+      this.stats.playerShots > 0
+        ? Math.round((this.stats.playerHits / this.stats.playerShots) * 100)
+        : 0;
+    const titles = {
+      victory: {
+        title: 'ПОБЕДА',
+        eyebrow: 'ОПЕРАЦИЯ ЗАВЕРШЕНА // СЕКТОР ЗАЧИЩЕН',
+        sub: 'Противник уничтожен. Артиллерийская дуэль завершена в вашу пользу.',
+      },
+      defeat: {
+        title: 'ПОРАЖЕНИЕ',
+        eyebrow: 'ОПЕРАЦИЯ ПРОВАЛЕНА // МАШИНА ПОТЕРЯНА',
+        sub: 'Экипаж выведен из боя. Противник удержал сектор и позицию.',
+      },
+      draw: {
+        title: 'НИЧЬЯ',
+        eyebrow: 'ВЗАИМНОЕ УНИЧТОЖЕНИЕ',
+        sub: 'Оба экипажа уничтожены. Сектор остался нейтральной территорией.',
+      },
+    };
+    const copy = titles[this.outcome] ?? titles.defeat;
+    this.hud.showResult({
+      outcome: this.outcome,
+      title: copy.title,
+      eyebrow: copy.eyebrow,
+      sub: copy.sub,
+      stats: [
+        { label: 'ВЫСТРЕЛОВ', value: this.stats.playerShots },
+        { label: 'ПОПАДАНИЙ', value: this.stats.playerHits },
+        { label: 'ТОЧНОСТЬ', value: `${accuracy}%` },
+        { label: 'УРОН', value: this.stats.playerDamage },
+      ],
+    });
+    this.audio.playUi();
+  }
+
+  ensureSelectedAmmo() {
+    if (!this.player.canUseAmmo(this.selectedAmmo)) this.selectedAmmo = 'standard';
+    if (!this.player.canUseAmmo(this.selectedAmmo)) {
+      this.selectedAmmo = Object.keys(this.player.inventory).find((id) => this.player.inventory[id] > 0) ?? 'standard';
+    }
+  }
+
+  setControl(key, value) {
+    if (!this.canPlayerAct()) return;
+    if (key === 'elevation') {
+      this.playerAim.elevation = clamp(Number(value), BALLISTICS.minElevation, BALLISTICS.maxElevation);
+    } else if (key === 'power') {
+      this.playerAim.power = clamp(Number(value), BALLISTICS.minPower, BALLISTICS.maxPower);
+    } else if (key === 'azimuth') {
+      this.playerAim.azimuth = clamp(Number(value), BALLISTICS.minAzimuth, BALLISTICS.maxAzimuth);
+    }
+    this.applyPlayerAim();
+    this.hud.setControlValues(this.playerAim);
+    this.predictionDirty = true;
+  }
+
+  adjustControls(delta) {
+    if (!this.canPlayerAct()) return;
+    this.playerAim.elevation = clamp(
+      this.playerAim.elevation + (delta.elevation ?? 0),
+      BALLISTICS.minElevation,
+      BALLISTICS.maxElevation,
+    );
+    this.playerAim.power = clamp(
+      this.playerAim.power + (delta.power ?? 0),
+      BALLISTICS.minPower,
+      BALLISTICS.maxPower,
+    );
+    this.playerAim.azimuth = clamp(
+      this.playerAim.azimuth + (delta.azimuth ?? 0),
+      BALLISTICS.minAzimuth,
+      BALLISTICS.maxAzimuth,
+    );
+    this.applyPlayerAim();
+    this.hud.setControlValues(this.playerAim);
+    this.predictionDirty = true;
+  }
+
+  applyPlayerAim() {
+    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
+  }
+
+  selectAmmo(id) {
+    if (!this.canPlayerAct()) return;
+    if (!AMMO[id]) return;
+    if (!this.player.canUseAmmo(id)) {
+      this.hud.log('БОЕКОМПЛЕКТ ИСЧЕРПАН', 'danger');
+      return;
+    }
+    if (this.selectedAmmo === id) return;
+    this.selectedAmmo = id;
+    this.audio.playUi();
+    this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+    this.predictionDirty = true;
+    this.predictionTimer = 0;
+    this.updatePrediction(0, true);
+  }
+
+  firePlayer() {
+    if (!this.canPlayerAct()) return;
+    if (!this.player.canUseAmmo(this.selectedAmmo)) {
+      this.ensureSelectedAmmo();
+      this.hud.log('ВЫБЕРИТЕ ДОСТУПНЫЙ БОЕПРИПАС', 'danger');
+      return;
+    }
+    this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
+    this.player.snapAim();
+    const solution = this.computeSolution(this.player, this.selectedAmmo, this.playerAim);
+    if (!solution) return;
+    this.lastPrediction = solution.prediction;
+    this.currentSolution = solution;
+    this.player.consumeAmmo(this.selectedAmmo);
+    this.stats.playerShots += 1;
+    this.world.preview.hide();
+    this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+    this.launchVolley(this.player, solution);
+    this.syncHud(true);
+  }
+
+  updatePrediction(dt, force = false) {
+    if (this.state !== 'player_aim') return;
+    this.predictionTimer -= dt;
+    if (!force && !this.predictionDirty && this.predictionTimer > 0) return;
+    this.predictionDirty = false;
+    this.predictionTimer = 0.16;
+    const solution = this.computeSolution(this.player, this.selectedAmmo, this.playerAim);
+    if (!solution) {
+      this.world.preview.hide();
+      this.hud.setPrediction(null);
+      return;
+    }
+    this.currentSolution = solution;
+    this.lastPrediction = solution.prediction;
+    this.world.preview.showPrediction(solution.prediction, {
+      color: solution.ammo.uiColor,
+      ammo: solution.ammo,
+    });
+    const targetHit = solution.prediction.impacts.some(
+      (impact) => impact.type === 'tank' && impact.tankId === this.enemy.id,
+    );
+    const dud = solution.prediction.impacts.some((impact) => impact.dud);
+    const expectedDamage = this.combat.estimateVolleyDamage({
+      impacts: solution.prediction.impacts,
+      ammo: solution.ammo,
+      targetTank: this.enemy,
+    });
+    this.hud.setPrediction(solution.prediction, {
+      ammo: solution.ammo,
+      expectedDamage,
+      targetHit,
+      dud,
+      from: solution.shot.position,
+    });
+  }
+
+  projectToScreen(point) {
+    if (!point) return { x: 0, y: 0, visible: false };
+    _screen.set(point.x, point.y, point.z).project(this.world.camera);
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    const x = (_screen.x * 0.5 + 0.5) * width;
+    const y = (-_screen.y * 0.5 + 0.5) * height;
+    return {
+      x,
+      y,
+      visible: _screen.z > -1 && _screen.z < 1 && x > -80 && x < width + 80 && y > -80 && y < height + 80,
+    };
+  }
+
+  updateTargetMarker() {
+    const visible =
+      this.state !== 'menu' &&
+      this.state !== 'game_over' &&
+      this.enemy.alive &&
+      !this.hud.resultScreen.classList.contains('is-visible');
+    if (!visible) {
+      this.hud.setTargetMarker(null, false);
+      return;
+    }
+    const point = this.enemy.getTurretPosition();
+    point.y += 2.2;
+    const screen = this.projectToScreen(point);
+    const distance = Math.hypot(
+      this.enemy.model.position.x - this.player.model.position.x,
+      this.enemy.model.position.z - this.player.model.position.z,
+    );
+    this.hud.setTargetMarker(screen, screen.visible, distance);
+  }
+
+  syncHud(force = false) {
+    this.hud.syncTank(this.player, 'player');
+    this.hud.syncTank(this.enemy, 'enemy');
+    if (force) {
+      this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
+      this.hud.setControlValues(this.playerAim);
+    }
+  }
+
+  schedule(seconds, callback) {
+    this.timers.push({
+      remaining: Math.max(0, seconds) * this.delayScale,
+      callback,
+    });
+  }
+
+  updateTimers(dt) {
+    if (this.timers.length === 0) return;
+    const due = [];
+    for (const timer of this.timers) {
+      timer.remaining -= dt;
+      if (timer.remaining <= 0) due.push(timer);
+    }
+    if (due.length === 0) return;
+    this.timers = this.timers.filter((timer) => !due.includes(timer));
+    for (const timer of due) {
+      try {
+        timer.callback();
+      } catch (error) {
+        console.error('Scheduled action failed', error);
+      }
+    }
+  }
+
+  clearTimers() {
+    this.timers.length = 0;
+  }
+
+  step(dt) {
+    if (this.disposed) return;
+    this.elapsed += dt;
+    this.updateTimers(dt);
+    this.player.update(dt, this.world.effects, this.elapsed);
+    this.enemy.update(dt, this.world.effects, this.elapsed);
+    this.playerController.update(dt);
+    this.updatePrediction(dt);
+
+    this.projectiles.update(dt);
+    const focus = this.projectiles.getFocusPoint();
+    if (focus && (this.state === 'player_firing' || this.state === 'enemy_firing')) {
+      this.world.cameraRig.setFlightFocus(focus);
+    } else {
+      this.world.cameraRig.setFlightFocus(null);
+    }
+
+    this.world.update(dt);
+    this.hudSyncTimer -= dt;
+    if (this.hudSyncTimer <= 0) {
+      this.hudSyncTimer = 0.1;
+      this.syncHud(false);
+    }
+    this.hud.update(dt);
+    this.updateTargetMarker();
+  }
+
+  render() {
+    this.world.render();
+  }
+
+  frame(timestamp) {
+    if (this.disposed) return;
+    const rawDt = clamp((timestamp - this.lastTimestamp) / 1000, 0, 0.05);
+    this.lastTimestamp = timestamp;
+    this.step(rawDt * this.timeScale);
+    this.render();
+    this.animationFrame = requestAnimationFrame(this.frame);
+  }
+
+  /** Test hook: step simulation deterministically without waiting on rAF. */
+  advance(seconds, { render = true } = {}) {
+    const steps = Math.max(1, Math.ceil(seconds * 60));
+    for (let i = 0; i < steps; i += 1) this.step(1 / 60);
+    if (render) this.render();
+  }
+
+  debugSnapshot() {
+    const serializeImpact = (impact) => ({
+      type: impact.type,
+      point: impact.point ? { x: impact.point.x, y: impact.point.y, z: impact.point.z } : null,
+      tankId: impact.tankId ?? null,
+      time: impact.time,
+      ammoId: impact.ammoId ?? null,
+      isBomblet: impact.isBomblet ?? false,
+      dud: impact.dud ?? false,
+      summary: impact.summary
+        ? {
+            totalDamage: impact.summary.totalDamage,
+            hits: impact.summary.hits.map((hit) => ({
+              tankId: hit.tank.id,
+              amount: hit.amount,
+              direct: hit.direct,
+              blocked: hit.blocked,
+            })),
+            destroyed: impact.summary.destroyed.map((tank) => tank.id),
+          }
+        : null,
+    });
+    return {
+      state: this.state,
+      turn: this.turn,
+      activeSide: this.activeSide,
+      outcome: this.outcome,
+      player: {
+        id: this.player.id,
+        health: this.player.health,
+        alive: this.player.alive,
+        ammo: { ...this.player.inventory },
+        aim: { ...this.player.aim },
+      },
+      enemy: {
+        id: this.enemy.id,
+        health: this.enemy.health,
+        alive: this.enemy.alive,
+        ammo: { ...this.enemy.inventory },
+      },
+      controls: { ...this.playerAim },
+      selectedAmmo: this.selectedAmmo,
+      prediction: this.lastPrediction
+        ? {
+            impacts: this.lastPrediction.impacts.map(serializeImpact),
+            outOfBounds: this.lastPrediction.outOfBounds,
+            duration: this.lastPrediction.duration,
+            splitPoint: this.lastPrediction.splitPoint,
+          }
+        : null,
+      lastVolley: this.lastVolley
+        ? {
+            owner: this.lastVolley.owner.id,
+            ammoId: this.lastVolley.ammo.id,
+            impacts: this.lastVolley.impacts.map(serializeImpact),
+          }
+        : null,
+      stats: { ...this.stats },
+      hasActiveProjectiles: this.projectiles.getActiveCount() > 0,
+    };
+  }
+
+  setTimeScale(scale) {
+    this.timeScale = clamp(Number(scale) || 1, 0.1, 8);
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.running = false;
+    cancelAnimationFrame(this.animationFrame);
+    this.clearTimers();
+    this.playerController.dispose();
+    this.projectiles.dispose();
+    this.audio.dispose();
+    this.player.dispose();
+    this.enemy.dispose();
+    this.world.dispose();
+  }
+}

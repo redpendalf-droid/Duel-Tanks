@@ -1,0 +1,30 @@
+{
+  "name": "tactical-tank-combat",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tactical Tank Combat — a 2.5D turn-based artillery prototype built with Three.js",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "node tests/e2e/smoke.mjs",
+    "verify": "pnpm test && pnpm build && pnpm test:e2e"
+  },
+  "engines": {
+    "node": ">=20.19",
+    "pnpm": ">=9"
+  },
+  "dependencies": {
+    "@fontsource/exo-2": "^5.2.8",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

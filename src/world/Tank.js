@@ -1,0 +1,386 @@
+import * as THREE from 'three';
+import { BALLISTICS, COMBAT, WORLD } from '../core/GameConfig.js';
+import { clamp, damp } from '../core/MathUtils.js';
+import { createAmmoInventory } from '../gameplay/AmmoCatalog.js';
+import { buildTankModel } from './TankModel.js';
+
+const DEG = Math.PI / 180;
+const _muzzle = new THREE.Vector3();
+const _direction = new THREE.Vector3();
+const _quaternion = new THREE.Quaternion();
+
+/**
+ * Gameplay entity for a tank: health, aim axes, ammunition, terrain support
+ * and visual effects. Rendering details live in TankModel.
+ */
+export class Tank {
+  constructor({
+    scene,
+    terrain,
+    identity,
+    side,
+    id,
+    x = 0,
+    z = 0,
+    facingSign = 1,
+    initialHealth = COMBAT.maxHealth,
+  }) {
+    this.scene = scene;
+    this.terrain = terrain;
+    this.identity = identity;
+    this.side = side;
+    this.id = id;
+    this.facingSign = facingSign;
+    this.spawn = { x, z };
+    this.z = z;
+    this.maxHealth = initialHealth;
+    this.health = initialHealth;
+    this.alive = true;
+    this.active = false;
+    this.inventory = createAmmoInventory();
+    this.aim = {
+      elevation: BALLISTICS.initialElevation,
+      azimuth: BALLISTICS.initialAzimuth,
+      targetElevation: BALLISTICS.initialElevation,
+      targetAzimuth: BALLISTICS.initialAzimuth,
+      immediate: true,
+    };
+    this.recoil = 0;
+    this.deathTime = 0;
+    this.idleTime = 0;
+    this.smokeTimer = 0;
+    this.damageSmokeTimer = 0;
+    this.engineSmokeTimer = 0;
+    this.baseY = 0;
+    this.visual = buildTankModel(identity);
+    this.model = this.visual.root;
+    this.model.rotation.y = facingSign > 0 ? 0 : Math.PI;
+    this.model.name = `Tank_${id}`;
+    this.scene.add(this.model);
+
+    this.selectionRing = this.createSelectionRing();
+    this.model.add(this.selectionRing);
+
+    this.x = x;
+    this.baseY = terrain.heightAt(x, z) + 0.1;
+    this.model.position.set(x, this.baseY, z);
+    this.setAim(BALLISTICS.initialElevation, 0, true);
+    this.settle(0, true);
+  }
+
+  createSelectionRing() {
+    const group = new THREE.Group();
+    group.name = 'ActiveTankMarker';
+    const geometry = new THREE.RingGeometry(3.25, 3.42, 64, 1);
+    const material = new THREE.MeshBasicMaterial({
+      color: this.identity.accent,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(geometry, material);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.12;
+    group.add(ring);
+
+    const inner = new THREE.RingGeometry(2.95, 3.02, 64, 1);
+    const innerMaterial = material.clone();
+    innerMaterial.opacity = 0;
+    const innerRing = new THREE.Mesh(inner, innerMaterial);
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.13;
+    group.add(innerRing);
+
+    group.visible = false;
+    group.userData.ring = ring;
+    group.userData.innerRing = innerRing;
+    return group;
+  }
+
+  get xPosition() {
+    return this.model.position.x;
+  }
+
+  setActive(active) {
+    this.active = active;
+    this.selectionRing.visible = active;
+  }
+
+  setAim(elevation, azimuth, immediate = false) {
+    this.aim.targetElevation = clamp(elevation, BALLISTICS.minElevation, BALLISTICS.maxElevation);
+    this.aim.targetAzimuth = clamp(azimuth, BALLISTICS.minAzimuth, BALLISTICS.maxAzimuth);
+    this.aim.immediate = immediate;
+    if (immediate) {
+      this.aim.elevation = this.aim.targetElevation;
+      this.aim.azimuth = this.aim.targetAzimuth;
+      this.applyAim();
+    }
+  }
+
+  applyAim() {
+    this.visual.turret.rotation.y = -this.facingSign * this.aim.azimuth * DEG;
+    this.visual.gunPitch.rotation.z = this.aim.elevation * DEG;
+    this.visual.gunPitch.position.x = 1.18 - this.recoil * 0.52;
+  }
+
+  snapAim() {
+    this.aim.elevation = this.aim.targetElevation;
+    this.aim.azimuth = this.aim.targetAzimuth;
+    this.applyAim();
+    this.model.updateMatrixWorld(true);
+  }
+
+  /** World-space muzzle transform used by both preview and live projectile. */
+  getMuzzleState() {
+    this.model.updateMatrixWorld(true);
+    this.visual.muzzle.getWorldPosition(_muzzle);
+    this.visual.gunPitch.getWorldQuaternion(_quaternion);
+    _direction.set(1, 0, 0).applyQuaternion(_quaternion).normalize();
+    return {
+      origin: { x: _muzzle.x, y: _muzzle.y, z: _muzzle.z },
+      direction: { x: _direction.x, y: _direction.y, z: _direction.z },
+    };
+  }
+
+  getHitBox() {
+    const x = this.model.position.x;
+    const y = this.baseY;
+    const z = this.model.position.z;
+    return {
+      min: { x: x - 3.22, y: y + 0.32, z: z - 1.95 },
+      max: { x: x + 3.22, y: y + 3.58, z: z + 1.95 },
+    };
+  }
+
+  getDamageCenter() {
+    return new THREE.Vector3(this.model.position.x, this.baseY + 1.75, this.model.position.z);
+  }
+
+  getTurretPosition() {
+    return new THREE.Vector3(this.model.position.x, this.baseY + 3.1, this.model.position.z);
+  }
+
+  getHealthRatio() {
+    return clamp(this.health / this.maxHealth, 0, 1);
+  }
+
+  canUseAmmo(id) {
+    return (this.inventory[id] ?? 0) > 0;
+  }
+
+  consumeAmmo(id) {
+    if (this.inventory[id] !== Infinity) {
+      this.inventory[id] = Math.max(0, (this.inventory[id] ?? 0) - 1);
+    }
+  }
+
+  damage(amount) {
+    if (!this.alive) return 0;
+    const applied = Math.min(this.health, Math.max(0, Math.round(amount)));
+    this.health = Math.max(0, this.health - applied);
+    if (this.health <= 0) this.destroy();
+    return applied;
+  }
+
+  destroy() {
+    if (!this.alive) return;
+    this.alive = false;
+    this.health = 0;
+    this.deathTime = 0;
+    this.setActive(false);
+  }
+
+  reset() {
+    this.health = this.maxHealth;
+    this.alive = true;
+    this.deathTime = 0;
+    this.recoil = 0;
+    this.inventory = createAmmoInventory();
+    this.model.position.x = this.spawn.x;
+    this.model.position.z = this.spawn.z;
+    this.model.rotation.set(0, this.facingSign > 0 ? 0 : Math.PI, 0);
+    this.visual.tilt.rotation.set(0, 0, 0);
+    this.visual.tilt.position.set(0, 0, 0);
+    this.baseY = this.terrain.heightAt(this.spawn.x, this.spawn.z) + 0.1;
+    this.model.position.y = this.baseY;
+    this.setAim(BALLISTICS.initialElevation, 0, true);
+    this.settle(0, true);
+    this.visual.turret.rotation.x = 0;
+    this.visual.turret.rotation.z = 0;
+  }
+
+  settle(dt, immediate = false) {
+    if (immediate) {
+      this.idleTime = 0;
+    }
+    const frontX = this.model.position.x + this.facingSign * 2.35;
+    const backX = this.model.position.x - this.facingSign * 2.35;
+    const z = this.model.position.z;
+    const front = this.terrain.heightAt(frontX, z);
+    const back = this.terrain.heightAt(backX, z);
+    const center = this.terrain.heightAt(this.model.position.x, z);
+    const left = this.terrain.heightAt(this.model.position.x, z - 1.5);
+    const right = this.terrain.heightAt(this.model.position.x, z + 1.5);
+    const groundTarget = (front + back + center * 1.3) / 3.3 + 0.1;
+    const targetTilt = Math.atan2(front - back, 4.7);
+    const targetBank = Math.atan2(right - left, 3.3) * 0.32;
+
+    if (immediate) {
+      this.baseY = groundTarget;
+      this.visual.tilt.rotation.z = targetTilt;
+      this.visual.tilt.rotation.x = targetBank;
+    } else {
+      this.baseY = damp(this.baseY, groundTarget, 4.2, dt);
+      this.visual.tilt.rotation.z = damp(this.visual.tilt.rotation.z, targetTilt, 3.2, dt);
+      this.visual.tilt.rotation.x = damp(this.visual.tilt.rotation.x, targetBank, 3.2, dt);
+    }
+    this.model.position.y = this.baseY;
+  }
+
+  update(dt, effects, elapsed) {
+    this.idleTime += dt;
+    this.settle(dt);
+    this.model.position.y = this.baseY;
+
+    if (!this.alive) {
+      this.deathTime += dt;
+      this.visual.turret.rotation.z = damp(this.visual.turret.rotation.z, 0.1, 1.2, dt);
+      this.visual.turret.rotation.x = damp(this.visual.turret.rotation.x, -0.04, 1.2, dt);
+      this.emitWreckEffects(effects, dt);
+    } else {
+      this.emitDamageEffects(effects, dt);
+    }
+
+    // Smooth AI turret traverse; player aim is immediate.
+    if (!this.aim.immediate) {
+      const elevationDiff = this.aim.targetElevation - this.aim.elevation;
+      const azimuthDiff = this.aim.targetAzimuth - this.aim.azimuth;
+      if (Math.abs(elevationDiff) > 0.01 || Math.abs(azimuthDiff) > 0.01) {
+        this.aim.elevation = damp(this.aim.elevation, this.aim.targetElevation, 3.4, dt);
+        this.aim.azimuth = damp(this.aim.azimuth, this.aim.targetAzimuth, 3.4, dt);
+        this.applyAim();
+      }
+    }
+
+    this.recoil = Math.max(0, this.recoil - dt * 2.8);
+    if (this.recoil > 0) {
+      this.visual.gunPitch.position.x = 1.18 - this.recoil * 0.52;
+    } else {
+      this.visual.gunPitch.position.x = 1.18;
+    }
+
+    if (this.visual.antenna) {
+      const sway = Math.sin(elapsed * 1.7 + this.facingSign) * 0.035 + Math.sin(elapsed * 3.2) * 0.012;
+      this.visual.antenna.rotation.z = -0.05 + sway;
+      this.visual.antenna.rotation.x = Math.cos(elapsed * 1.3) * 0.025;
+    }
+
+    if (effects) {
+      this.emitEngineSmoke(effects, dt);
+    }
+
+    if (this.active) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4);
+      this.selectionRing.visible = true;
+      this.selectionRing.userData.ring.material.opacity = 0.22 + pulse * 0.24;
+      this.selectionRing.userData.innerRing.material.opacity = 0.12 + pulse * 0.16;
+      this.selectionRing.rotation.y += dt * 0.12;
+    }
+  }
+
+  emitEngineSmoke(effects, dt) {
+    if (this.alive) {
+      this.engineSmokeTimer += dt;
+      if (this.engineSmokeTimer > 0.48) {
+        this.engineSmokeTimer = 0;
+        for (const anchor of this.visual.exhaustAnchors) {
+          anchor.getWorldPosition(_muzzle);
+          effects?.smoke({
+            position: _muzzle,
+            velocity: new THREE.Vector3(0.15 * this.facingSign, 0.45, 0.05),
+            size: 0.45,
+            life: 2.2,
+            opacity: 0.16,
+            color: 0x6d7568,
+          });
+        }
+      }
+    }
+  }
+
+  emitDamageEffects(effects, dt) {
+    if (!effects) return;
+    const ratio = this.getHealthRatio();
+    if (ratio < 0.52) {
+      this.damageSmokeTimer += dt;
+      const interval = ratio < 0.25 ? 0.12 : 0.28;
+      if (this.damageSmokeTimer > interval) {
+        this.damageSmokeTimer = 0;
+        const world = new THREE.Vector3();
+        this.visual.turretSmokeAnchor.getWorldPosition(world);
+        world.x += (Math.random() - 0.5) * 0.8;
+        effects.smoke({
+          position: world,
+          velocity: new THREE.Vector3((Math.random() - 0.3) * 0.6, 1.1 + Math.random() * 0.8, (Math.random() - 0.5) * 0.5),
+          size: 0.7 + Math.random() * 0.8,
+          life: 2.5 + Math.random() * 1.5,
+          opacity: 0.34,
+          color: 0x3e413d,
+        });
+      }
+    }
+    if (ratio < 0.28) {
+      this.fireTimer = (this.fireTimer ?? 0) + dt;
+      if (this.fireTimer > 0.18) {
+        this.fireTimer = 0;
+        const world = new THREE.Vector3();
+        this.visual.turretSmokeAnchor.getWorldPosition(world);
+        effects.flame({
+          position: world,
+          velocity: new THREE.Vector3((Math.random() - 0.5) * 0.4, 1.4, (Math.random() - 0.5) * 0.4),
+          size: 0.55,
+          life: 0.45,
+        });
+      }
+    }
+  }
+
+  emitWreckEffects(effects, dt) {
+    if (!effects) return;
+    this.smokeTimer += dt;
+    if (this.smokeTimer > 0.09) {
+      this.smokeTimer = 0;
+      const world = new THREE.Vector3();
+      this.visual.turretSmokeAnchor.getWorldPosition(world);
+      effects.smoke({
+        position: world,
+        velocity: new THREE.Vector3((Math.random() - 0.4) * 0.8, 1.6 + Math.random() * 1.4, (Math.random() - 0.5) * 0.7),
+        size: 1.0 + Math.random() * 1.5,
+        life: 3.5 + Math.random() * 2.5,
+        opacity: 0.45,
+        color: 0x24241f,
+      });
+      if (Math.random() > 0.55) {
+        effects.flame({
+          position: world,
+          velocity: new THREE.Vector3((Math.random() - 0.5) * 0.7, 1.7, (Math.random() - 0.5) * 0.7),
+          size: 0.7,
+          life: 0.55,
+        });
+      }
+    }
+  }
+
+  dispose() {
+    this.scene.remove(this.model);
+    this.model.traverse((child) => {
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) child.material.forEach((material) => material.dispose());
+        else child.material.dispose();
+      }
+    });
+  }
+}

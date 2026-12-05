@@ -1,0 +1,749 @@
+import { AMMO_LIST } from '../gameplay/AmmoCatalog.js';
+import { formatNumber } from '../core/MathUtils.js';
+import './styles/hud.css';
+import './styles/overlays.css';
+
+const ICONS = {
+  sound: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path class="wave" d="M16 8.5c1.5 1 2.2 2.2 2.2 3.5S17.5 14.5 16 15.5"/><path class="wave" d="M18.2 6.2c2.2 1.5 3.3 3.4 3.3 5.8s-1.1 4.3-3.3 5.8"/></svg>`,
+  help: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.2c.2-1.4 1.2-2.2 2.6-2.2 1.5 0 2.5.9 2.5 2.3 0 1-.5 1.6-1.6 2.3-.8.5-1.1 1-1.1 1.8v.5"/><circle class="solid" cx="12" cy="17.2" r="1"/></svg>`,
+  restart: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4"/><path d="M19.6 4.8v4.6h-4.6"/></svg>`,
+  chevron: `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>`,
+  target: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>`,
+  shield: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7 3v6c0 4.3-2.8 7.4-7 9-4.2-1.6-7-4.7-7-9V6l7-3Z"/><path d="m8.8 12 2.1 2.1 4.4-4.4"/></svg>`,
+};
+
+function ammoCard(ammo, index) {
+  const count = ammo.ammoLimit === Infinity ? '∞' : ammo.ammoLimit;
+  return `
+    <button class="ammo-card" type="button" data-ammo="${ammo.id}" style="--ammo-accent:${ammo.uiColor}; --ammo-order:${index}" aria-pressed="false">
+      <span class="ammo-card__index">0${index + 1}</span>
+      <span class="ammo-card__code">${ammo.code}</span>
+      <span class="ammo-card__name">${ammo.name}</span>
+      <span class="ammo-card__count" data-count>${count}</span>
+      <span class="ammo-card__rule"></span>
+      <span class="ammo-card__meter"><i style="width:${ammo.stats.damage}%"></i></span>
+      <span class="ammo-card__foot"><span>УРОН</span><b>${ammo.stats.damage}</b></span>
+    </button>`;
+}
+
+function healthBar(side) {
+  return `
+    <div class="health-block">
+      <div class="health-block__head">
+        <span class="health-block__label">${ICONS.shield}<span>БРОНЯ</span></span>
+        <span class="health-block__value" data-hp>120</span>
+      </div>
+      <div class="health-track" role="progressbar" aria-valuemin="0" aria-valuemax="120" aria-valuenow="120" data-health-track>
+        <i class="health-track__fill" data-health-fill></i>
+        <i class="health-track__glint" data-health-glint></i>
+        <span class="health-track__segments"></span>
+      </div>
+      <div class="health-block__meta"><span data-status>СИСТЕМЫ В НОРМЕ</span><span data-hp-percent>100%</span></div>
+    </div>`;
+}
+
+function tankCard(side, identity) {
+  return `
+    <article class="tank-card tank-card--${side}" data-tank-card="${side}" style="--side-accent:${identity.accentCss}">
+      <span class="tank-card__corner tank-card__corner--tl"></span>
+      <span class="tank-card__corner tank-card__corner--br"></span>
+      <header class="tank-card__header">
+        <span class="tank-card__role">${side === 'player' ? 'ВАШ ТАНК' : 'ПРОТИВНИК'}</span>
+        <span class="tank-card__signal"><i></i><i></i><i></i></span>
+      </header>
+      <div class="tank-card__identity">
+        <span class="tank-card__callsign">${identity.callsign}</span>
+        <span class="tank-card__designation">${identity.designation}</span>
+      </div>
+      ${healthBar(side)}
+      <footer class="tank-card__footer">
+        <span>${identity.role}</span>
+        <span class="tank-card__state" data-tank-state>ОЖИДАНИЕ</span>
+      </footer>
+    </article>`;
+}
+
+export class HUD {
+  constructor({ root, bus, actions, player, enemy, projectToScreen }) {
+    this.root = root;
+    this.bus = bus;
+    this.actions = actions;
+    this.player = player;
+    this.enemy = enemy;
+    this.projectToScreen = projectToScreen;
+    this.bannerTimer = null;
+    this.logTimer = null;
+    this.startVisible = true;
+    this.muted = false;
+    this.currentAmmo = 'standard';
+    this.phase = 'menu';
+    this.build(player.identity, enemy.identity);
+    this.bind();
+  }
+
+  build(playerIdentity, enemyIdentity) {
+    this.root.innerHTML = `
+      <div class="hud" id="hud">
+        <div class="top-rail">
+          <div class="brand">
+            <span class="brand__mark">${ICONS.target}</span>
+            <span class="brand__text"><b>TACTICAL TANK COMBAT</b><small>2.5D · ARTILLERY DUEL</small></span>
+          </div>
+          <div class="top-rail__center"><span>СЕКТОР</span><b>07 · АРКТУР</b><i></i><span>ПРОТОКОЛ</span><b>ДУЭЛЬ</b></div>
+          <div class="tools">
+            <button class="tool-button" type="button" data-action="mute" aria-label="Выключить звук" title="Звук">${ICONS.sound}</button>
+            <button class="tool-button" type="button" data-action="help" aria-label="Управление" title="Управление">${ICONS.help}</button>
+            <button class="tool-button" type="button" data-action="restart" aria-label="Начать заново" title="Новый бой">${ICONS.restart}</button>
+          </div>
+        </div>
+
+        <div class="turn-ribbon" id="turn-ribbon" data-side="player">
+          <span class="turn-ribbon__edge"></span>
+          <div class="turn-ribbon__kicker">ТАКТИЧЕСКИЙ ХОД <b id="turn-number">01</b></div>
+          <div class="turn-ribbon__main"><span class="turn-ribbon__diamond"></span><b id="turn-label">ВАШ ХОД</b></div>
+          <div class="turn-ribbon__sub" id="turn-sub">СИСТЕМА ГОТОВА · ВЫБЕРИТЕ ОГОНЬ</div>
+          <span class="turn-ribbon__edge turn-ribbon__edge--right"></span>
+        </div>
+
+        ${tankCard('player', playerIdentity)}
+        ${tankCard('enemy', enemyIdentity)}
+
+        <div class="combat-log" id="combat-log" aria-live="polite">
+          <div class="combat-log__title"><span>КАНАЛ СВЯЗИ</span><i></i></div>
+          <ol class="combat-log__list" id="log-list"></ol>
+        </div>
+
+        <section class="command-deck" id="command-deck">
+          <span class="command-deck__corner command-deck__corner--tl"></span>
+          <span class="command-deck__corner command-deck__corner--br"></span>
+          <div class="ammo-panel">
+            <div class="panel-heading"><span>БОЕКОМПЛЕКТ</span><small>ВЫБОР СНАРЯДА</small></div>
+            <div class="ammo-list" role="group" aria-label="Выбор боеприпаса">
+              ${AMMO_LIST.map(ammoCard).join('')}
+            </div>
+          </div>
+
+          <div class="fire-control">
+            <div class="panel-heading fire-control__heading">
+              <span>ОГНЕВОЙ РАСЧЁТ</span>
+              <small class="solution-state" id="solution-state">РЕШЕНИЕ ГОТОВО</small>
+            </div>
+            <div class="control-grid">
+              <label class="control">
+                <span class="control__label"><span>УГОЛ ВОЗВЫШЕНИЯ</span><b id="angle-value">49°</b></span>
+                <input type="range" id="elevation" min="8" max="82" step="1" value="49" aria-label="Угол возвышения" />
+                <span class="control__scale"><i></i><span>08°</span><span>82°</span></span>
+              </label>
+              <label class="control">
+                <span class="control__label"><span>МОЩНОСТЬ ВЫСТРЕЛА</span><b id="power-value">66</b></span>
+                <input type="range" id="power" min="30" max="100" step="1" value="66" aria-label="Мощность выстрела" />
+                <span class="control__scale"><i></i><span>30</span><span>100</span></span>
+              </label>
+              <label class="control control--azimuth">
+                <span class="control__label"><span>АЗИМУТ</span><b id="azimuth-value">+0.0°</b></span>
+                <input type="range" id="azimuth" min="-10" max="10" step="0.5" value="0" aria-label="Азимут" />
+                <span class="control__scale control__scale--center"><span>−10°</span><i></i><span>+10°</span></span>
+              </label>
+            </div>
+            <div class="fire-row">
+              <div class="fire-hint"><kbd>ПРОБЕЛ</kbd><span>ПОДТВЕРДИТЬ ЗАЛП</span></div>
+              <button class="fire-button" type="button" id="fire-button">
+                <span class="fire-button__sweep"></span>
+                <span class="fire-button__main">FIRE</span>
+                <span class="fire-button__sub">ОГОНЬ</span>
+                <span class="fire-button__corners"></span>
+              </button>
+            </div>
+          </div>
+
+          <aside class="telemetry">
+            <div class="panel-heading"><span>БАЛЛИСТИКА</span><small id="ammo-code">AP-42</small></div>
+            <div class="telemetry__grid">
+              <div><span>ДАЛЬНОСТЬ</span><b id="impact-distance">—</b></div>
+              <div><span>ВРЕМЯ</span><b id="flight-time">—</b></div>
+              <div><span>ОЖИД. УРОН</span><b id="expected-damage">—</b></div>
+            </div>
+            <p class="telemetry__note" id="solution-note">Дуга прогноза рассчитана тем же интегратором, что и полёт снаряда.</p>
+            <div class="telemetry__ammo">
+              <span id="ammo-name">ОБЫЧНЫЙ</span>
+              <p id="ammo-description">Сбалансированный снаряд. Прямое попадание наносит высокий урон.</p>
+            </div>
+            <div class="telemetry__status"><i></i><span id="prediction-status">ПРОГНОЗ АКТИВЕН</span></div>
+          </aside>
+        </section>
+
+        <div class="target-marker" id="target-marker" aria-hidden="true">
+          <span class="target-marker__corner target-marker__corner--tl"></span>
+          <span class="target-marker__corner target-marker__corner--tr"></span>
+          <span class="target-marker__corner target-marker__corner--bl"></span>
+          <span class="target-marker__corner target-marker__corner--br"></span>
+          <span class="target-marker__label">ЦЕЛЬ · ЦЕРБЕР</span>
+          <span class="target-marker__range" id="target-range">095 М</span>
+        </div>
+
+        <div class="banner" id="banner" aria-live="polite">
+          <span class="banner__kicker" id="banner-kicker">СИСТЕМА</span>
+          <strong class="banner__title" id="banner-title">ВАШ ХОД</strong>
+          <span class="banner__sub" id="banner-sub">ВЫБЕРИТЕ ПАРАМЕТРЫ ЗАЛПА</span>
+        </div>
+
+        <div class="screen-flash" id="screen-flash" aria-hidden="true"></div>
+        <div class="damage-layer" id="damage-layer" aria-hidden="true"></div>
+        <div class="phase-fade" id="phase-fade" aria-hidden="true"><span>СЛЕДУЮЩИЙ ХОД</span></div>
+      </div>
+
+      <section class="start-screen" id="start-screen">
+        <div class="start-screen__veil"></div>
+        <div class="start-screen__grid">
+          <div class="start-screen__panel">
+            <div class="start-screen__eyebrow"><span>07</span> АРТИЛЛЕРИЙСКИЙ ПРОТОКОЛ <i></i> 2.5D</div>
+            <h1 class="start-screen__title">ДУЭЛЬ<br /><em>БРОНИ</em></h1>
+            <p class="start-screen__lead">Два экипажа. Один сектор. Точный расчёт траектории решает исход боя.</p>
+            <p class="start-screen__copy">Управляйте углом, мощностью и азимутом орудия. Учитывайте рельеф и выбирайте боеприпас: бронебойный, фугасный или кассетный. Каждое попадание меняет ландшафт.</p>
+            <div class="start-screen__actions">
+              <button class="start-button" type="button" id="start-button">
+                <span class="start-button__icon">${ICONS.target}</span>
+                <span><b>НАЧАТЬ БОЙ</b><small>ВОЙТИ В СЕКТОР</small></span>
+                <span class="start-button__key">ENTER</span>
+              </button>
+              <button class="ghost-button" type="button" data-action="help">УПРАВЛЕНИЕ</button>
+            </div>
+            <div class="start-screen__specs">
+              <div><span>РЕЖИМ</span><b>ПОШАГОВАЯ ДУЭЛЬ</b></div>
+              <div><span>ПРОТИВНИК</span><b>ТАКТИЧЕСКИЙ ИИ</b></div>
+              <div><span>СНАРЯДОВ</span><b>∞ / 3 / 2</b></div>
+            </div>
+          </div>
+
+          <aside class="start-brief">
+            <div class="start-brief__head"><span>БОЕВОЙ ПРИКАЗ</span><b>// 01</b></div>
+            <div class="start-brief__tank start-brief__tank--player">
+              <span class="start-brief__tag">ВАШ ЭКИПАЖ</span>
+              <strong>${playerIdentity.callsign}</strong>
+              <small>${playerIdentity.designation}</small>
+              <span class="start-brief__line"></span>
+              <em>120 ЕД. БРОНИ</em>
+            </div>
+            <div class="start-brief__versus"><span></span><b>VS</b><span></span></div>
+            <div class="start-brief__tank start-brief__tank--enemy">
+              <span class="start-brief__tag">НЕИЗВЕСТНЫЙ ЭКИПАЖ</span>
+              <strong>${enemyIdentity.callsign}</strong>
+              <small>${enemyIdentity.designation}</small>
+              <span class="start-brief__line"></span>
+              <em>120 ЕД. БРОНИ</em>
+            </div>
+            <div class="start-brief__intel">
+              <span>РАЗВЕДДАННЫЕ</span>
+              <p>Противник ведёт огонь с дальней дистанции. Укрытий нет. Центральный хребет блокирует низкие траектории.</p>
+            </div>
+          </aside>
+        </div>
+
+        <div class="start-schematic" aria-hidden="true">
+          <svg viewBox="0 0 560 300" fill="none">
+            <g stroke="currentColor" stroke-width="1.2">
+              <path d="M58 221h420M84 236l30-15h338l32 15" opacity=".5"/>
+              <path d="M92 212h338l24 20H72l20-20Z" opacity=".8"/>
+              <path d="M130 212v-42h210v42" opacity=".8"/>
+              <path d="m158 170 30-30h174l20 30" opacity=".8"/>
+              <path d="M198 143h152l-9-36H214l-16 36Z" opacity=".9"/>
+              <path d="M330 118h145v10H330z" opacity=".9"/>
+              <path d="M470 112h28v18h-28z" opacity=".8"/>
+              <circle cx="142" cy="222" r="14"/><circle cx="190" cy="222" r="14"/><circle cx="238" cy="222" r="14"/>
+              <circle cx="352" cy="222" r="14"/><circle cx="404" cy="222" r="14"/>
+              <path d="M112 198h60M126 186h30M160 155h18M196 126h22" opacity=".35"/>
+              <path d="M76 272h402M76 266v12M478 266v12" opacity=".35"/>
+            </g>
+            <g fill="currentColor" opacity=".7" font-family="monospace" font-size="9" letter-spacing="2">
+              <text x="76" y="290">T-14 / 152 MM</text>
+              <text x="400" y="290">SEC-07</text>
+            </g>
+            <g stroke="currentColor" fill="none" opacity=".35">
+              <circle cx="476" cy="92" r="34"/><circle cx="476" cy="92" r="21"/>
+              <path d="M476 46v18M476 120v18M430 92h18M504 92h18"/>
+            </g>
+          </svg>
+        </div>
+
+        <div class="start-screen__ticker"><span>СИСТЕМА: ОНЛАЙН</span><span>ВЕТЕР: 0.0 М/С</span><span>ВИДИМОСТЬ: 4.2 КМ</span><span>ПРОТОТИП · СБОРКА 1.0</span></div>
+      </section>
+
+      <section class="result-screen" id="result-screen" aria-hidden="true">
+        <div class="result-screen__backdrop"></div>
+        <div class="result-screen__panel">
+          <span class="result-screen__eyebrow" id="result-eyebrow">ОПЕРАЦИЯ ЗАВЕРШЕНА</span>
+          <h2 class="result-screen__title" id="result-title">ПОБЕДА</h2>
+          <p class="result-screen__sub" id="result-sub">Противник уничтожен. Сектор под контролем.</p>
+          <div class="result-screen__stats" id="result-stats"></div>
+          <div class="result-screen__actions">
+            <button class="start-button" type="button" id="result-restart">
+              <span class="start-button__icon">${ICONS.restart}</span>
+              <span><b>НОВЫЙ БОЙ</b><small>ПЕРЕЗАПУСТИТЬ ДУЭЛЬ</small></span>
+            </button>
+            <button class="ghost-button" type="button" id="result-dismiss">ОСМОТРЕТЬ ПОЛЕ</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="help-modal" id="help-modal" aria-hidden="true">
+        <div class="help-modal__backdrop" data-close-help></div>
+        <div class="help-modal__panel">
+          <header><span>ПОЛЕВОЕ РУКОВОДСТВО</span><button type="button" data-close-help aria-label="Закрыть">×</button></header>
+          <h2>УПРАВЛЕНИЕ ОРУДИЕМ</h2>
+          <div class="help-grid">
+            <div><kbd>W</kbd><kbd>S</kbd><span>Угол возвышения</span></div>
+            <div><kbd>Q</kbd><kbd>E</kbd><span>Мощность выстрела</span></div>
+            <div><kbd>A</kbd><kbd>D</kbd><span>Азимут / горизонт</span></div>
+            <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>Тип боеприпаса</span></div>
+            <div><kbd>ПРОБЕЛ</kbd><span>Залп</span></div>
+            <div><kbd>ESC</kbd><span>Закрыть окно</span></div>
+          </div>
+          <div class="help-notes">
+            <p><b>БАЛЛИСТИКА.</b> Снаряд летит по физической дуге. Чем выше мощность, тем дальше залп. Высокие углы позволяют перебросить снаряд через хребет.</p>
+            <p><b>БОЕПРИПАСЫ.</b> Тяжёлый фугас даёт большую воронку и урон по площади. Кассетный снаряд раскрывается в апогее на пять суббоеприпасов.</p>
+            <p><b>РЕЛЬЕФ.</b> Воронки меняют ландшафт и влияют на последующие выстрелы. Наведите курсор на дугу прогноза, чтобы оценить решение.</p>
+          </div>
+          <footer><span>СОВЕТ: ПРЯМОЕ ПОПАДАНИЕ НАНОСИТ ПОВЫШЕННЫЙ УРОН</span><button type="button" class="ghost-button" data-close-help>ПОНЯТНО</button></footer>
+        </div>
+      </section>
+    `;
+
+    this.hud = this.q('#hud');
+    this.startScreen = this.q('#start-screen');
+    this.resultScreen = this.q('#result-screen');
+    this.helpModal = this.q('#help-modal');
+    this.turnRibbon = this.q('#turn-ribbon');
+    this.banner = this.q('#banner');
+    this.logList = this.q('#log-list');
+    this.damageLayer = this.q('#damage-layer');
+    this.targetMarker = this.q('#target-marker');
+    this.cards = {
+      player: this.q('[data-tank-card="player"]'),
+      enemy: this.q('[data-tank-card="enemy"]'),
+    };
+    this.inputs = {
+      elevation: this.q('#elevation'),
+      power: this.q('#power'),
+      azimuth: this.q('#azimuth'),
+    };
+    this.outputs = {
+      elevation: this.q('#angle-value'),
+      power: this.q('#power-value'),
+      azimuth: this.q('#azimuth-value'),
+    };
+  }
+
+  q(selector, scope = this.root) {
+    return scope.querySelector(selector);
+  }
+
+  bind() {
+    this.q('#start-button').addEventListener('click', () => this.actions.start());
+    this.q('#fire-button').addEventListener('click', () => this.actions.fire());
+    this.q('#result-restart').addEventListener('click', () => this.actions.restart());
+    this.q('#result-dismiss').addEventListener('click', () => this.hideResult(true));
+    this.q('[data-action="restart"]').addEventListener('click', () => this.actions.restart());
+    this.q('[data-action="mute"]').addEventListener('click', () => {
+      this.muted = !this.muted;
+      this.setMuted(this.muted);
+      this.actions.toggleMute(this.muted);
+    });
+    this.root.querySelectorAll('[data-action="help"]').forEach((button) => {
+      button.addEventListener('click', () => this.openHelp());
+    });
+    this.root.querySelectorAll('[data-close-help]').forEach((button) => {
+      button.addEventListener('click', () => this.closeHelp());
+    });
+
+    this.root.querySelectorAll('[data-ammo]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.disabled) return;
+        this.actions.selectAmmo(button.dataset.ammo);
+      });
+    });
+
+    for (const [key, input] of Object.entries(this.inputs)) {
+      input.addEventListener('input', () => {
+        const value = Number(input.value);
+        this.actions.setControl(key, value);
+        this.updateRangeFill(input);
+      });
+    }
+
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.helpModal.classList.contains('is-visible')) {
+        this.closeHelp();
+        return;
+      }
+      if (
+        event.key === 'Enter' &&
+        this.startVisible &&
+        !this.helpModal.classList.contains('is-visible')
+      ) {
+        event.preventDefault();
+        // Stop the player controller from interpreting the same keydown as a
+        // FIRE command after the battle transitions to player_aim.
+        event.stopImmediatePropagation();
+        this.actions.start();
+      }
+    });
+
+    this.bus.on('tank:damaged', (payload) => this.onTankDamaged(payload));
+    this.bus.on('tank:destroyed', (payload) => this.onTankDestroyed(payload));
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    const button = this.q('[data-action="mute"]');
+    button.classList.toggle('is-muted', muted);
+    button.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
+  }
+
+  openHelp() {
+    this.helpModal.classList.add('is-visible');
+    this.helpModal.setAttribute('aria-hidden', 'false');
+  }
+
+  closeHelp() {
+    this.helpModal.classList.remove('is-visible');
+    this.helpModal.setAttribute('aria-hidden', 'true');
+  }
+
+  hideStart() {
+    if (!this.startVisible) return;
+    this.startVisible = false;
+    this.startScreen.classList.add('is-leaving');
+    this.hud.classList.add('is-active');
+    window.setTimeout(() => this.startScreen.classList.add('is-hidden'), 700);
+  }
+
+  showStart() {
+    this.startVisible = true;
+    this.startScreen.classList.remove('is-hidden');
+    this.startScreen.classList.remove('is-leaving');
+    this.hud.classList.remove('is-active');
+  }
+
+  setTurn(turn, side) {
+    this.q('#turn-number').textContent = String(turn).padStart(2, '0');
+    this.turnRibbon.dataset.side = side;
+  }
+
+  setPhase(phase, { side = 'player', title, sub, busy = true } = {}) {
+    this.phase = phase;
+    this.turnRibbon.dataset.side = side;
+    const labels = {
+      player_aim: ['ВАШ ХОД', 'РЕШЕНИЕ ГОТОВО · ВЫБЕРИТЕ ОГОНЬ'],
+      player_firing: ['СНАРЯД В ПОЛЁТЕ', 'СОПРОВОЖДЕНИЕ · НАБЛЮДЕНИЕ'],
+      enemy_thinking: ['ХОД ПРОТИВНИКА', 'ЦЕЛЬ ЗАХВАЧЕНА · РАСЧЁТ ТРАЕКТОРИИ'],
+      enemy_aiming: ['ХОД ПРОТИВНИКА', 'ОРУДИЕ НАВОДИТСЯ · УКРЫТИЕ'],
+      enemy_firing: ['ОГОНЬ ПРОТИВНИКА', 'ВХОДЯЩИЙ СНАРЯД · ОПАСНОСТЬ'],
+      resolving: ['ОЦЕНКА УЩЕРБА', 'СКАНИРОВАНИЕ СЕКТОРА'],
+      game_over: ['ДУЭЛЬ ЗАВЕРШЕНА', 'ПРОТОКОЛ БОЯ ЗАКРЫТ'],
+      menu: ['ОЖИДАНИЕ', 'СИСТЕМА ГОТОВА'],
+    };
+    const [defaultTitle, defaultSub] = labels[phase] ?? labels.menu;
+    this.q('#turn-label').textContent = title ?? defaultTitle;
+    this.q('#turn-sub').textContent = sub ?? defaultSub;
+
+    this.cards.player.classList.toggle('is-active', side === 'player' && phase !== 'game_over');
+    this.cards.enemy.classList.toggle('is-active', side === 'enemy' && phase !== 'game_over');
+    this.cards.player.classList.toggle('is-dimmed', side !== 'player' && phase !== 'game_over');
+    this.cards.enemy.classList.toggle('is-dimmed', side !== 'enemy' && phase !== 'game_over');
+    this.q('[data-tank-state]', this.cards.player).textContent =
+      side === 'player' && !busy ? 'ГОТОВ' : side === 'player' ? 'АКТИВЕН' : 'ОЖИДАНИЕ';
+    this.q('[data-tank-state]', this.cards.enemy).textContent =
+      side === 'enemy' ? 'АКТИВЕН' : 'ОЖИДАНИЕ';
+    const canControl = phase === 'player_aim';
+    this.hud.dataset.phase = phase;
+    this.setControlsEnabled(canControl);
+    this.q('#fire-button').disabled = !canControl;
+    this.q('#command-deck').classList.toggle('is-locked', !canControl);
+    this.q('#solution-state').textContent =
+      phase === 'player_aim' ? 'РЕШЕНИЕ ГОТОВО' : phase === 'player_firing' ? 'СНАРЯД В ПОЛЁТЕ' : 'ЗАБЛОКИРОВАНО';
+    this.q('#solution-state').classList.toggle('is-alert', phase === 'enemy_firing' || phase === 'enemy_aiming');
+  }
+
+  setControlsEnabled(enabled) {
+    for (const input of Object.values(this.inputs)) input.disabled = !enabled;
+    this.root.querySelectorAll('[data-ammo]').forEach((button) => {
+      button.disabled = !enabled || button.dataset.count === '0' || button.dataset.depleted === 'true';
+    });
+  }
+
+  setAmmo(inventory, selectedId) {
+    this.currentAmmo = selectedId;
+    this.root.querySelectorAll('[data-ammo]').forEach((button) => {
+      const id = button.dataset.ammo;
+      const count = inventory[id] ?? 0;
+      const countNode = button.querySelector('[data-count]');
+      countNode.textContent = count === Infinity ? '∞' : String(count);
+      button.dataset.count = count === Infinity ? '∞' : String(count);
+      button.dataset.depleted = String(count <= 0);
+      const selected = id === selectedId;
+      button.classList.toggle('is-selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+      button.disabled = this.hud.dataset.phase !== 'player_aim' || count <= 0;
+    });
+    const ammo = AMMO_LIST.find((entry) => entry.id === selectedId) ?? AMMO_LIST[0];
+    this.q('#ammo-code').textContent = ammo.code;
+    this.q('#ammo-name').textContent = ammo.name;
+    this.q('#ammo-description').textContent = ammo.description;
+    this.root.style.setProperty('--ammo-accent', ammo.uiColor);
+    this.q('#expected-damage').style.color = ammo.uiColor;
+  }
+
+  setControlValues({ elevation, power, azimuth }) {
+    this.inputs.elevation.value = elevation;
+    this.inputs.power.value = power;
+    this.inputs.azimuth.value = azimuth;
+    this.outputs.elevation.textContent = `${Math.round(elevation)}°`;
+    this.outputs.power.textContent = String(Math.round(power));
+    this.outputs.azimuth.textContent = `${azimuth >= 0 ? '+' : ''}${Number(azimuth).toFixed(1)}°`;
+    for (const input of Object.values(this.inputs)) this.updateRangeFill(input);
+  }
+
+  updateRangeFill(input) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const value = Number(input.value);
+    const fill = ((value - min) / (max - min)) * 100;
+    input.style.setProperty('--fill', `${fill}%`);
+    if (input.id === 'azimuth') {
+      const zero = ((0 - min) / (max - min)) * 100;
+      input.style.setProperty('--zero', `${zero}%`);
+    }
+  }
+
+  syncTank(tank, side) {
+    const card = this.cards[side];
+    if (!card) return;
+    const ratio = tank.getHealthRatio();
+    const hp = Math.max(0, Math.round(tank.health));
+    const fill = card.querySelector('[data-health-fill]');
+    fill.style.width = `${ratio * 100}%`;
+    fill.classList.toggle('is-low', ratio <= 0.28);
+    fill.classList.toggle('is-mid', ratio > 0.28 && ratio <= 0.55);
+    card.querySelector('[data-hp]').textContent = String(hp);
+    card.querySelector('[data-hp-percent]').textContent = `${Math.round(ratio * 100)}%`;
+    const track = card.querySelector('[data-health-track]');
+    track.setAttribute('aria-valuenow', String(hp));
+    const status = card.querySelector('[data-status]');
+    status.textContent = !tank.alive
+      ? 'БРОНЯ ПРОБИТА'
+      : ratio > 0.72
+        ? 'СИСТЕМЫ В НОРМЕ'
+        : ratio > 0.4
+          ? 'ПОВРЕЖДЕНИЯ КОРПУСА'
+          : 'КРИТИЧЕСКИЙ УРОН';
+    status.classList.toggle('is-critical', ratio <= 0.4 || !tank.alive);
+    card.classList.toggle('is-destroyed', !tank.alive);
+    card.querySelector('[data-tank-state]').textContent = tank.alive
+      ? card.classList.contains('is-active') ? 'АКТИВЕН' : 'ОЖИДАНИЕ'
+      : 'УНИЧТОЖЕН';
+  }
+
+  setPrediction(prediction, { ammo, expectedDamage = 0, targetHit = false, dud = false, from = null } = {}) {
+    const status = this.q('#prediction-status');
+    const solutionState = this.q('#solution-state');
+    if (!prediction) {
+      this.q('#impact-distance').textContent = '—';
+      this.q('#flight-time').textContent = '—';
+      this.q('#expected-damage').textContent = '—';
+      status.textContent = 'НЕТ РЕШЕНИЯ';
+      status.classList.remove('is-hit');
+      this.q('#solution-note').textContent = 'Не удалось рассчитать траекторию.';
+      solutionState.textContent = 'НЕТ РЕШЕНИЯ';
+      solutionState.classList.remove('is-hit');
+      return;
+    }
+    const impact = prediction.impacts?.[0] ?? null;
+    if (!impact) {
+      this.q('#impact-distance').textContent = 'ВНЕ ЗОНЫ';
+      this.q('#flight-time').textContent = `${prediction.duration.toFixed(1)} с`;
+      this.q('#expected-damage').textContent = '0';
+      status.textContent = 'ЦЕЛЬ НЕ ДОСТИГНУТА';
+      status.classList.remove('is-hit');
+      this.q('#solution-note').textContent = 'Снаряд покидает сектор. Уменьшите мощность или измените угол.';
+      solutionState.textContent = 'ВНЕ ЗОНЫ';
+      solutionState.classList.remove('is-hit');
+      return;
+    }
+    const dx = impact.point.x - (from?.x ?? 0);
+    const dz = impact.point.z - (from?.z ?? 0);
+    const distance = Math.round(Math.hypot(dx, dz));
+    this.q('#impact-distance').textContent = `${String(distance).padStart(3, '0')} М`;
+    this.q('#flight-time').textContent = `${prediction.duration.toFixed(1)} с`;
+    this.q('#expected-damage').textContent = expectedDamage > 0 ? `−${expectedDamage}` : '0';
+
+    const predictsTank =
+      !dud &&
+      (targetHit || (impact.type === 'tank' && impact.tankId === this.enemy.id));
+    if (dud) {
+      status.textContent = 'КАССЕТА НЕ РАСКРЫТА';
+      status.classList.remove('is-hit');
+      solutionState.textContent = 'ПРЕЖДЕВРЕМЕННЫЙ КОНТАКТ';
+      solutionState.classList.remove('is-hit');
+      this.q('#solution-note').textContent =
+        'Снаряд задел рельеф до апогея и не раскрылся. Поднимите угол или добавьте мощность.';
+    } else {
+      status.textContent = predictsTank
+        ? 'ПРЯМОЕ ПОПАДАНИЕ'
+        : expectedDamage > 0
+          ? 'УРОН ПО ПЛОЩАДИ'
+          : 'ПРОМАХ';
+      status.classList.toggle('is-hit', predictsTank || expectedDamage > 0);
+      solutionState.textContent = predictsTank ? 'ЦЕЛЬ ЗАХВАЧЕНА' : 'РЕШЕНИЕ ГОТОВО';
+      solutionState.classList.toggle('is-hit', predictsTank);
+      this.q('#solution-note').textContent = predictsTank
+        ? 'Прямое попадание. Прогноз совпадает с реальной баллистикой снаряда.'
+        : expectedDamage > 0
+          ? 'Осколочное поражение в радиусе взрыва. Рельеф учтён.'
+          : 'Траектория свободна, но цель вне зоны поражения.';
+    }
+    if (ammo) {
+      this.q('#ammo-code').textContent = ammo.code;
+      this.q('#expected-damage').style.color = ammo.uiColor;
+    }
+  }
+
+  setAimHint(text) {
+    this.q('#solution-note').textContent = text;
+  }
+
+  showBanner(kicker, title, sub, tone = 'player', duration = 2400) {
+    window.clearTimeout(this.bannerTimer);
+    const banner = this.banner;
+    banner.dataset.tone = tone;
+    this.q('#banner-kicker').textContent = kicker;
+    this.q('#banner-title').textContent = title;
+    this.q('#banner-sub').textContent = sub ?? '';
+    banner.classList.remove('is-visible');
+    void banner.offsetWidth;
+    banner.classList.add('is-visible');
+    this.bannerTimer = window.setTimeout(() => banner.classList.remove('is-visible'), duration);
+  }
+
+  hideBanner() {
+    window.clearTimeout(this.bannerTimer);
+    this.banner.classList.remove('is-visible');
+  }
+
+  log(text, tone = 'neutral') {
+    const item = document.createElement('li');
+    item.className = `is-${tone}`;
+    item.innerHTML = `<span class="combat-log__mark"></span><span>${text}</span>`;
+    this.logList.prepend(item);
+    while (this.logList.children.length > 4) this.logList.lastElementChild.remove();
+    window.setTimeout(() => item.classList.add('is-fading'), 6000);
+  }
+
+  flash(tone = 'hit') {
+    const flash = this.q('#screen-flash');
+    flash.dataset.tone = tone;
+    flash.classList.remove('is-active');
+    void flash.offsetWidth;
+    flash.classList.add('is-active');
+  }
+
+  onTankDamaged(payload) {
+    const isPlayer = payload.tank === this.player;
+    const card = isPlayer ? this.cards.player : this.cards.enemy;
+    card.classList.remove('is-hit');
+    void card.offsetWidth;
+    card.classList.add('is-hit');
+    this.flash(payload.direct && isPlayer ? 'danger' : payload.direct ? 'hit' : 'splash');
+    const point = payload.point ?? payload.impactPoint;
+    if (point) this.spawnDamageNumber(point, payload.amount, {
+      direct: payload.direct,
+      blocked: payload.blocked,
+      self: payload.self,
+      enemy: !isPlayer,
+    });
+    const prefix = isPlayer ? 'ПО ВАМ' : 'ПОПАДАНИЕ';
+    this.log(
+      `${prefix}: −${payload.amount} БРОНИ${payload.direct ? ' · ПРЯМОЕ' : payload.blocked ? ' · УКРЫТИЕ' : ''}`,
+      isPlayer ? 'danger' : payload.direct ? 'success' : 'neutral',
+    );
+  }
+
+  onTankDestroyed(payload) {
+    const isPlayer = payload.tank === this.player;
+    this.showBanner(
+      'СИСТЕМА',
+      isPlayer ? 'МАШИНА УНИЧТОЖЕНА' : 'ЦЕЛЬ УНИЧТОЖЕНА',
+      isPlayer ? 'ЭКИПАЖ НЕ ОТВЕЧАЕТ' : 'СЕКТОР СВОБОДЕН',
+      isPlayer ? 'danger' : 'success',
+      3200,
+    );
+  }
+
+  spawnDamageNumber(point, amount, { direct, blocked, self, enemy }) {
+    const screen = this.projectToScreen?.(point);
+    if (!screen || !screen.visible) return;
+    const el = document.createElement('div');
+    el.className = 'damage-number';
+    if (direct) el.classList.add('is-direct');
+    if (blocked) el.classList.add('is-blocked');
+    if (enemy) el.classList.add('is-enemy');
+    el.innerHTML = `<b>−${formatNumber(amount)}</b><span>${direct ? 'ПРЯМОЕ ПОПАДАНИЕ' : blocked ? 'УКРЫТИЕ' : 'ОСКОЛКИ'}</span>`;
+    el.style.left = `${screen.x}px`;
+    el.style.top = `${screen.y}px`;
+    this.damageLayer.appendChild(el);
+    window.setTimeout(() => el.remove(), 1500);
+  }
+
+  setTargetMarker(screen, visible, distance = null) {
+    if (!visible || !screen || !screen.visible) {
+      this.targetMarker.classList.remove('is-visible');
+      return;
+    }
+    this.targetMarker.classList.add('is-visible');
+    this.targetMarker.style.left = `${screen.x}px`;
+    this.targetMarker.style.top = `${screen.y}px`;
+    if (distance !== null) this.q('#target-range').textContent = `${String(Math.round(distance)).padStart(3, '0')} М`;
+  }
+
+  showResult({ outcome, title, sub, eyebrow, stats }) {
+    this.resultScreen.classList.add('is-visible');
+    this.resultScreen.dataset.outcome = outcome;
+    this.resultScreen.setAttribute('aria-hidden', 'false');
+    this.q('#result-eyebrow').textContent = eyebrow ?? 'ОПЕРАЦИЯ ЗАВЕРШЕНА';
+    this.q('#result-title').textContent = title;
+    this.q('#result-sub').textContent = sub;
+    const statsRoot = this.q('#result-stats');
+    statsRoot.innerHTML = stats
+      .map(
+        (stat) => `<div><span>${stat.label}</span><b>${stat.value}</b>${stat.note ? `<small>${stat.note}</small>` : ''}</div>`,
+      )
+      .join('');
+    this.hideBanner();
+  }
+
+  hideResult(keepViewing = false) {
+    this.resultScreen.classList.remove('is-visible');
+    this.resultScreen.setAttribute('aria-hidden', 'true');
+    if (keepViewing) this.hud.classList.add('is-free-view');
+  }
+
+  reset() {
+    this.hideStart();
+    this.hideResult();
+    this.hideBanner();
+    this.closeHelp();
+    this.hud.classList.remove('is-free-view');
+    this.logList.innerHTML = '';
+    this.damageLayer.innerHTML = '';
+    this.q('#screen-flash').classList.remove('is-active');
+    this.root.querySelectorAll('.tank-card').forEach((card) => {
+      card.classList.remove('is-destroyed', 'is-hit', 'is-active', 'is-dimmed');
+    });
+  }
+
+  update(dt) {
+    // Health values are synced by the game loop; CSS owns all micro-animation.
+    if (this.phase === 'player_aim') {
+      this.q('#solution-state').classList.toggle('is-hit', this.q('#prediction-status').classList.contains('is-hit'));
+    }
+  }
+}

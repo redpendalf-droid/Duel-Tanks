@@ -1,0 +1,99 @@
+/**
+ * Central tuning surface for the game. Gameplay code must not hard-code
+ * magic numbers that belong here.
+ */
+export const WORLD = Object.freeze({
+  minX: -76,
+  maxX: 76,
+  minZ: -30,
+  maxZ: 30,
+  terrainXSegments: 240,
+  terrainZSegments: 44,
+  tankX: 40,
+  tankZ: 0,
+  gravity: 26,
+  fogNear: 78,
+  fogFar: 225,
+});
+
+export const CAMERA = Object.freeze({
+  fov: 43,
+  distance: 76,
+  height: 20.5,
+  targetHeight: 8.4,
+  minFov: 36,
+  maxFov: 50,
+});
+
+export const BALLISTICS = Object.freeze({
+  fixedStep: 1 / 120,
+  maxFlightTime: 18,
+  minPower: 30,
+  maxPower: 100,
+  baseSpeed: 28,
+  speedPerPower: 0.62,
+  minElevation: 8,
+  maxElevation: 82,
+  initialElevation: 52,
+  // A deliberate near-miss for the opening shot: it lands on the enemy tracks
+  // and teaches the player to fine-tune power instead of handing them a hit.
+  initialPower: 54,
+  initialAzimuth: 0,
+  minAzimuth: -10,
+  maxAzimuth: 10,
+});
+
+export const COMBAT = Object.freeze({
+  maxHealth: 120,
+  directHitMultiplier: 1.25,
+  blockedLineOfSightMultiplier: 0.62,
+  minDamage: 1,
+  settlingDelay: 0.95,
+});
+
+export const TURN = Object.freeze({
+  aiThinkDelay: 900,
+  aiAimDuration: 1500,
+  volleySettleDelay: 900,
+  gameOverDelay: 1400,
+  // Tests can accelerate presentation delays with the ?test=1 query flag.
+  testDelayScale: 0.08,
+});
+
+export const IDENTITIES = Object.freeze({
+  player: {
+    callsign: 'ГРОМ',
+    designation: 'Т-14 «АРКТУР»',
+    role: 'ЭКИПАЖ 01',
+    accent: 0x58e0c0,
+    accentCss: '#58e0c0',
+    baseColor: 0x7c927c,
+    secondaryColor: 0x5f7462,
+    damagedColor: 0x6d573b,
+  },
+  enemy: {
+    callsign: 'ЦЕРБЕР',
+    designation: 'K-2 «МАМОНТ»',
+    role: 'НЕИЗВЕСТНЫЙ ЭКИПАЖ',
+    accent: 0xff7a45,
+    accentCss: '#ff7a45',
+    baseColor: 0xa56b4b,
+    secondaryColor: 0x7a5540,
+    damagedColor: 0x6b4a39,
+  },
+});
+
+export const PALETTE = Object.freeze({
+  skyTop: 0x315f7c,
+  skyHorizon: 0xf0c98e,
+  sun: 0xffe0a4,
+  fog: 0xb8b79c,
+  grassLow: 0x536c37,
+  grassHigh: 0x849553,
+  grassDry: 0x8c844c,
+  dirt: 0x6c573b,
+  rock: 0x7b7462,
+  scorch: 0x211b15,
+  mountainBack: 0x6b8290,
+  mountainMid: 0x526d75,
+});

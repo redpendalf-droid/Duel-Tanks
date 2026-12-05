@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-ssr/
+.vite/
+coverage/
+
+# Local tooling
+.DS_Store
+Thumbs.db
+*.log
+playwright-report/
+test-results/
+
+# Working screenshots; final-* are the documented deliverable set.
+screenshots/*
+!screenshots/final-*.png
