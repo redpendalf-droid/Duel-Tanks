@@ -255,8 +255,8 @@ export class HUD {
             </div>
             <p class="telemetry__note" id="solution-note">Дуга прогноза рассчитана тем же интегратором, что и полёт снаряда.</p>
             <div class="telemetry__ammo">
-              <span id="ammo-name">ОБЫЧНЫЙ</span>
-              <p id="ammo-description">Сбалансированный снаряд. Прямое попадание наносит высокий урон.</p>
+              <span id="ammo-name">${getAmmo('standard').name}</span>
+              <p id="ammo-description">${getAmmo('standard').description}</p>
             </div>
             <div class="telemetry__status"><i></i><span id="prediction-status">ПРОГНОЗ АКТИВЕН</span></div>
           </aside>

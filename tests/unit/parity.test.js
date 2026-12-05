@@ -226,6 +226,63 @@ function checkParity(world, shot, options = {}) {
   return { preview, live };
 }
 
+describe('wave A', () => {
+  it('trades some direct-hit points for the larger Big Shot splash', () => {
+    const single = getAmmo('standard');
+    const big = getAmmo('heavy');
+    const singleBlast = payloadOf(single, 'explosion');
+    const bigBlast = payloadOf(big, 'explosion');
+    expect(bigBlast.radius).toBeGreaterThan(singleBlast.radius);
+    expect(bigBlast.damage * big.score.weight).toBeLessThan(singleBlast.damage * single.score.weight);
+  });
+
+  it.each([['threeshot', 3], ['fiveshot', 5]])('fans %s into %i separate simultaneous impacts', (id, count) => {
+    const world = makeWorld();
+    const { preview, live } = checkParity(world, aimAt({ elevation: 32, ammo: getAmmo(id) }));
+    expect(preview.additionalPaths).toHaveLength(count - 1);
+    expect(live.impacts).toHaveLength(count);
+    expect(new Set(live.impacts.map(({ point }) => point.x)).size).toBe(count);
+  });
+
+  it('fires the six small Tommy Gun rounds at their declared interval', () => {
+    const world = makeWorld();
+    const ammo = getAmmo('tommygun');
+    const firstTicks = [];
+    const { live } = checkParity(world, aimAt({ elevation: 26, ammo }), {
+      dt: BALLISTICS.fixedStep,
+      onTick: (volley) => firstTicks.push(volley.projectiles.size),
+    });
+    const secondLaunch = Math.round(ammo.launch.interval / BALLISTICS.fixedStep);
+    expect(firstTicks.slice(0, secondLaunch)).toEqual(Array(secondLaunch).fill(1));
+    expect(firstTicks[secondLaunch]).toBe(2);
+    expect(live.impacts).toHaveLength(6);
+  });
+
+  it.each([1, -1])('fans upward and sideways from the impact when facing %i', (facing) => {
+    const fire = (id) => {
+      const world = makeWorld();
+      return checkParity(world, {
+        position: { x: 0, y: 4, z: 0 },
+        direction: directionFromAngles(-15, 0, facing), speed: 30, ammo: getAmmo(id),
+      }).preview;
+    };
+    const scatter = fire('scattershot');
+    const cracker = fire('firecracker');
+    for (const shot of [scatter, cracker]) {
+      expect(shot.splitPoint.y).toBeCloseTo(0, 3);
+      expect(shot.bombletPaths).toHaveLength(5);
+      expect(shot.impacts).toHaveLength(5);
+      expect(shot.impacts.every(({ stage }) => stage === 1)).toBe(true);
+    }
+    const maxHeight = (shot) => Math.max(...shot.bombletPaths.flatMap(({ trajectory }) => trajectory.map(({ y }) => y)));
+    expect(maxHeight(scatter)).toBeGreaterThan(3);
+    expect(maxHeight(cracker)).toBeLessThan(1);
+    const offsets = cracker.impacts.map(({ point }) => (point.x - cracker.splitPoint.x) * facing);
+    expect(offsets[0]).toBeLessThan(-3);
+    expect(offsets.at(-1)).toBeGreaterThan(3);
+  });
+});
+
 describe('declarative deliveries and triggers', () => {
   it('fans several shells at launch and forecasts every impact before the board deforms', () => {
     const world = makeWorld({ realTerrain: true });

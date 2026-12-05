@@ -1,15 +1,36 @@
 import { HAND } from '../core/GameConfig.js';
 import { defineWeapon, payloadOf } from './WeaponSpec.js';
 
+// Shared presentation and damage fields for the light rounds in wave A.
+function lightRound({ damage, radius, color, scale, ...spec }) {
+  return {
+    speedFactor: 1,
+    gravityScale: 1,
+    uses: 2,
+    ...spec,
+    payload: [{ type: 'explosion', damage, radius }, ...(spec.payload ?? [])],
+    stats: { damage },
+    uiColor: `#${color.toString(16).padStart(6, '0')}`,
+    presentation: {
+      trailColor: color,
+      shellColor: color,
+      projectileScale: scale,
+      audioProfile: spec.delivery === 'barrage' ? 'barrage' : 'cluster',
+      trail: { sampleThreshold: 0.85, smokeEvery: 0, flashScale: scale, shakeScale: 0.12 },
+    },
+    ai: { role: 'area', cost: 0.07, preferWhen: 'area', ...spec.ai },
+  };
+}
+
 // Delivery, flight, trigger and payload are independent parts of each weapon.
 const SPECS = {
   standard: {
     id: 'standard',
     flight: 'ballistic',
     trigger: 'impact',
-    name: 'ОБЫЧНЫЙ',
+    name: 'ОДИНОЧНЫЙ',
     code: 'AP-42',
-    description: 'Сбалансированный снаряд. Прямое попадание наносит высокий урон.',
+    description: 'Один точный снаряд со средним радиусом. Укрытие ослабляет непрямое попадание.',
     payload: [{ type: 'explosion', damage: 36, radius: 5.0 }],
     craterRadius: 3.7,
     craterDepth: 1.25,
@@ -36,7 +57,7 @@ const SPECS = {
     trigger: 'impact',
     name: 'ТЯЖЁЛЫЙ',
     code: 'HE-88',
-    description: 'Тяжёлый фугас. Огромная воронка и серьёзный урон по площади.',
+    description: 'Большая воронка и широкий взрыв. В классике точное попадание ценится выше у одиночного снаряда.',
     payload: [{ type: 'explosion', damage: 55, radius: 7.4 }],
     craterRadius: 5.8,
     craterDepth: 2.7,
@@ -44,7 +65,7 @@ const SPECS = {
     gravityScale: 1.02,
     uiColor: '#ff935c',
     uses: 3,
-    score: { weight: 1.05 },
+    score: { weight: 0.55 },
     stats: Object.freeze({ damage: 55 }),
     presentation: {
       trailColor: 0xff935c,
@@ -55,6 +76,47 @@ const SPECS = {
     },
     ai: Object.freeze({ role: 'finisher', cost: 0.1, preferWhen: 'finisher', finishRatio: 0.42, finishBonus: 2.5 }),
   },
+  threeshot: lightRound({
+    id: 'threeshot', name: 'ТРОЙНОЙ ЗАЛП', code: '3S-1',
+    description: 'Три снаряда веером по дальности. Укрытие защищает от крайних разрывов.',
+    launch: { count: 3, elevationSpread: 5, azimuthSpread: 1.25 },
+    damage: 16, radius: 3.7, craterRadius: 2.7, craterDepth: 0.7,
+    color: 0xb9dc7e, scale: 0.82, score: { weight: 0.9 },
+  }),
+  fiveshot: lightRound({
+    id: 'fiveshot', name: 'ПЯТЕРНОЙ ЗАЛП', code: '5S-1',
+    description: 'Пять лёгких снарядов широким веером. Каждый наносит мало урона.',
+    launch: { count: 5, elevationSpread: 5, azimuthSpread: 1.6 },
+    damage: 11, radius: 3.25, craterRadius: 2.3, craterDepth: 0.48,
+    color: 0xf6d76a, scale: 0.72, score: { weight: 0.75 },
+  }),
+  tommygun: lightRound({
+    id: 'tommygun', name: 'ОЧЕРЕДЬ', code: 'TG-6',
+    description: 'Шесть быстрых пуль узкой очередью. Гребень перехватывает пули, если прицел слишком низкий.',
+    delivery: 'barrage', launch: { count: 6, interval: 0.12, elevationSpread: 0.9, azimuthSpread: 0.34 },
+    speedFactor: 1.16, damage: 7, radius: 2.65, craterRadius: 1.7, craterDepth: 0.3,
+    color: 0x80e6ff, scale: 0.58, score: { weight: 0.85 },
+  }),
+  scattershot: lightRound({
+    id: 'scattershot', name: 'ВЕРХНИЙ ВЕЕР', code: 'SS-5',
+    description: 'При попадании выбрасывает вверх пять зарядов. Они могут перелететь через гребень.',
+    payload: [{ type: 'submunitions', stages: [{
+      count: 5, headingRelative: true, horizontalRetention: 0.08, spread: 3.6,
+      lift: 13, drift: 0, rise: 0, spawnLift: 0.28, trailColor: 0xffc2f1,
+    }] }],
+    damage: 12, radius: 3.3, craterRadius: 2.25, craterDepth: 0.55,
+    color: 0xe6a1ef, scale: 0.94, score: { weight: 0.82 },
+  }),
+  firecracker: lightRound({
+    id: 'firecracker', name: 'ПЕТАРДА', code: 'FC-5',
+    description: 'При попадании разбрасывает пять зарядов низко вдоль земли. Вал может прервать цепочку с одной стороны.',
+    payload: [{ type: 'submunitions', stages: [{
+      count: 5, headingRelative: true, horizontalRetention: 0, spread: 12,
+      lift: 1.8, drift: 0, rise: 0, spawnLift: 0.24, trailColor: 0xffad75,
+    }] }],
+    damage: 13, radius: 3.3, craterRadius: 2.55, craterDepth: 0.65,
+    color: 0xff8f88, scale: 0.96, score: { weight: 0.82 },
+  }),
   cluster: {
     id: 'cluster',
     flight: 'ballistic',
@@ -422,6 +484,11 @@ export const AMMO_ORDER = Object.freeze([
   'jumpjets',
   'magicwall',
   'mountainmover',
+  'threeshot',
+  'fiveshot',
+  'tommygun',
+  'scattershot',
+  'firecracker',
 ]);
 
 /** Everything that may show up in a hand. Grows with every new weapon. */
@@ -438,6 +505,11 @@ export const HAND_POOL = Object.freeze(
     'shrapnel',
     'napalm',
     'jumpjets',
+    'threeshot',
+    'fiveshot',
+    'tommygun',
+    'scattershot',
+    'firecracker',
   ].filter((id) => Object.prototype.hasOwnProperty.call(AMMO, id)),
 );
 

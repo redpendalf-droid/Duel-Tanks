@@ -41,7 +41,7 @@ describe('ammo catalog', () => {
       for (const field of SHELL_FIELDS) {
         expect(ammo[field], `${id}.${field}`).toBeDefined();
       }
-      expect(ammo.delivery).toBe('projectile');
+      expect(['projectile', 'barrage']).toContain(ammo.delivery);
       expect(['ballistic', 'skip', 'terrain-follow', 'tunnel', 'guided']).toContain(ammo.flight);
       if (ammo.flight === 'skip') expect(ammo.bounce.count).toBeGreaterThan(0);
       if (ammo.flight === 'terrain-follow') expect(ammo.roll.distance).toBeGreaterThan(0);

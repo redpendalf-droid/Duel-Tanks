@@ -397,7 +397,12 @@ async function run() {
     assert.equal(duelGuard.reason, 'ongoing');
 
     // Ammunition and aim can be prepared during manoeuvre; firing needs gunnery.
-    await page.evaluate(() => window.__TANK_GAME__.setControls({ elevation: 10, power: 100, ammo: 'cluster' }));
+    await page.evaluate(() => {
+      // Give the dud scenario a seeded hand that contains a cluster round.
+      window.__game.reseedHands(2);
+      window.__TANK_GAME__.dealHands();
+      window.__TANK_GAME__.setControls({ elevation: 10, power: 100, ammo: 'cluster' });
+    });
     const dudPrediction = await stateSnapshot(page);
     assert.equal(dudPrediction.prediction.impacts.length, 1);
     assert.equal(dudPrediction.prediction.impacts[0].dud, true);
@@ -642,9 +647,47 @@ async function run() {
     assert.equal(excavated.cutaway, true);
     assert.ok(excavated.terrain.voidColumns > 0);
 
+    // Use a fresh training board for each card so earlier craters cannot change the aim.
+    for (const [id, count, splits] of [
+      ['standard', 1, false], ['heavy', 1, false], ['threeshot', 3, false], ['fiveshot', 5, false],
+      ['tommygun', 6, false], ['scattershot', 5, true], ['firecracker', 5, true],
+    ]) {
+      await page.evaluate(() => window.__TANK_GAME__.restart());
+      await page.locator(`[data-ammo="${id}"]`).click();
+      assert.equal(await page.locator('#ammo-description').textContent(), AMMO[id].description);
+      const forecast = await page.evaluate(({ count, splits }) => {
+        const api = window.__TANK_GAME__;
+        api.readyToFire();
+        for (let power = 48; power <= 67; power += 1) {
+          const { prediction } = api.setControls({ elevation: 52, power });
+          if (prediction.impacts.length !== count || prediction.impacts.some((impact) => impact.dud)) continue;
+          const { paths, splitMarker } = window.__game.world.preview;
+          return {
+            ...prediction,
+            paths: paths.filter((entry) => entry.visible).length,
+            splitVisible: splitMarker.visible,
+          };
+        }
+        return null;
+      }, { count, splits });
+      assert.ok(forecast, `${id}: expected ${count} forecast impacts`);
+      assert.equal(forecast.paths, count + Number(splits), `${id}: all paths visible`);
+      assert.equal(forecast.splitVisible, splits, `${id}: split indicator`);
+      await page.click('#fire-button');
+      await advanceUntil(page, (game) => game.state === 'player_move' && game.stats.playerShots === 1);
+      const fired = await stateSnapshot(page);
+      assert.equal(fired.state, 'player_move');
+      assert.equal(fired.stats.playerShots, 1, `${id}: one turn per volley`);
+      assert.equal(fired.ammo[id], Infinity);
+      assert.equal(fired.lastVolley.ammoId, id);
+      const impactKeys = (impacts) => impacts.map(({ type, point }) => JSON.stringify([type, point])).sort();
+      assert.deepEqual(impactKeys(fired.lastVolley.impacts), impactKeys(forecast.impacts), `${id}: preview/live parity`);
+      assert.ok(fired.craters > 0, `${id}: live impacts deform the terrain`);
+    }
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice and excavation.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and wave A.',
     );
   } finally {
     await browser?.close().catch(() => {});

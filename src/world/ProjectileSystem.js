@@ -109,7 +109,7 @@ class Projectile {
     this.pathLine = new THREE.Line(
       this.pathGeometry,
       new THREE.LineBasicMaterial({
-        color: this.ammo.presentation.trailColor,
+        color: this.effectiveAmmo.presentation.trailColor,
         transparent: true,
         opacity: 0.8,
         blending: THREE.AdditiveBlending,
@@ -136,13 +136,13 @@ class Projectile {
 
   createVisual() {
     const group = new THREE.Group();
-    const scale = this.ammo.presentation.projectileScale ?? 1;
+    const scale = this.effectiveAmmo.presentation.projectileScale ?? 1;
     const isBomblet = this.isBomblet;
     const size = (isBomblet ? 0.24 : 0.32) * scale;
 
     const material = new THREE.MeshStandardMaterial({
-      color: this.ammo.presentation.shellColor,
-      emissive: this.ammo.presentation.shellColor,
+      color: this.effectiveAmmo.presentation.shellColor,
+      emissive: this.effectiveAmmo.presentation.shellColor,
       emissiveIntensity: isBomblet ? 2.2 : 3.2,
       roughness: 0.24,
       metalness: 0.58,
@@ -157,7 +157,7 @@ class Projectile {
 
     const glowMaterial = new THREE.SpriteMaterial({
       map: this.system.glowTexture,
-      color: this.ammo.presentation.trailColor,
+      color: this.effectiveAmmo.presentation.trailColor,
       transparent: true,
       opacity: isBomblet ? 0.55 : 0.88,
       blending: THREE.AdditiveBlending,
@@ -186,7 +186,7 @@ class Projectile {
   onBounce(event) {
     this.bounces += 1;
     _position.set(event.collision.point.x, event.collision.point.y, event.collision.point.z);
-    this.system.effects.trail(_position.clone(), this.ammo.presentation.trailColor, 0.55, 0.32);
+    this.system.effects.trail(_position.clone(), this.effectiveAmmo.presentation.trailColor, 0.55, 0.32);
     this.system.effects.smoke({
       position: _position.clone(),
       velocity: new THREE.Vector3(0, 1.1, 0),
@@ -261,15 +261,15 @@ class Projectile {
     const distance = _position.distanceTo(this.lastTrailPosition);
     this.trailDistance += distance;
     this.lastTrailPosition.copy(_position);
-    if (this.trailDistance > (this.ammo.presentation.trail?.sampleThreshold ?? 1.1)) {
+    if (this.trailDistance > (this.effectiveAmmo.presentation.trail?.sampleThreshold ?? 1.1)) {
       this.trailDistance = 0;
       this.system.effects.trail(
         _position.clone(),
-        this.ammo.presentation.trailColor,
-        this.isBomblet ? 0.58 : this.ammo.presentation.projectileScale ?? 1,
+        this.effectiveAmmo.presentation.trailColor,
+        this.isBomblet ? 0.58 : this.effectiveAmmo.presentation.projectileScale ?? 1,
         this.isBomblet ? 0.32 : 0.48,
       );
-      const smokeEvery = this.ammo.presentation.trail?.smokeEvery ?? 0;
+      const smokeEvery = this.effectiveAmmo.presentation.trail?.smokeEvery ?? 0;
       if (smokeEvery > 0 && !this.isBomblet) {
         this.smokeTimer += 1;
         if (this.smokeTimer % smokeEvery === 0) {
@@ -451,7 +451,7 @@ export class ProjectileSystem {
 
   spawnDueProjectiles(volley) {
     while (volley.pending.length && volley.pending[0].delaySteps <= volley.elapsedSteps) {
-      const { state } = volley.pending.shift();
+      const { state, delaySteps } = volley.pending.shift();
       const projectile = new Projectile({
         system: this,
         volley,
@@ -463,6 +463,7 @@ export class ProjectileSystem {
       });
       volley.add(projectile);
       this.projectiles.push(projectile);
+      if (delaySteps > 0) volley.onEvent?.({ type: 'launch', state }, projectile);
     }
   }
 

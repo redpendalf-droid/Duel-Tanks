@@ -601,14 +601,20 @@ export function createStageVelocities(baseVelocity, stage = {}) {
   const fan = stage.fan ?? BALLISTICS.fragment.fan;
   const drift = stage.drift ?? BALLISTICS.fragment.drift;
   const rise = stage.rise ?? BALLISTICS.fragment.rise;
+  const retention = stage.horizontalRetention ?? 1;
+  const horizontalSpeed = Math.hypot(baseVelocity.x, baseVelocity.z);
+  const heading = stage.headingRelative && horizontalSpeed > EPSILON
+    ? { x: baseVelocity.x / horizontalSpeed, z: baseVelocity.z / horizontalSpeed }
+    : { x: 1, z: 0 };
   const center = (count - 1) / 2;
   const result = [];
   for (let i = 0; i < count; i += 1) {
-    const offset = i - center;
+    const offset = (i - center) * spread;
+    const lateral = Math.sin(i * fan) * drift;
     result.push({
-      x: baseVelocity.x + offset * spread,
-      y: Math.max(BALLISTICS.fragment.minVerticalSpeed, baseVelocity.y * BALLISTICS.fragment.verticalRetention) + lift + Math.abs(offset) * rise,
-      z: baseVelocity.z + Math.sin(i * fan) * drift,
+      x: baseVelocity.x * retention + heading.x * offset - heading.z * lateral,
+      y: Math.max(BALLISTICS.fragment.minVerticalSpeed, baseVelocity.y * BALLISTICS.fragment.verticalRetention) + lift + Math.abs(i - center) * rise,
+      z: baseVelocity.z * retention + heading.z * offset + heading.x * lateral,
     });
   }
   return result;

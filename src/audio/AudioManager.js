@@ -19,6 +19,14 @@ const SHOT_PROFILES = Object.freeze({
     noiseGain: 0.38,
     filterFrequency: 1100,
   }),
+  barrage: Object.freeze({
+    frequency: 180,
+    duration: 0.09,
+    gain: 0.13,
+    noiseDuration: 0.08,
+    noiseGain: 0.16,
+    filterFrequency: 2600,
+  }),
   cluster: Object.freeze({
     frequency: 148,
     duration: 0.52,

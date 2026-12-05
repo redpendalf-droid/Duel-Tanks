@@ -682,6 +682,17 @@ export class Game {
    */
   handleProjectileEvent(event, ammo) {
     if (!event) return;
+    if (event.type === 'launch') {
+      const { position, velocity } = event.state;
+      this.world.effects.muzzleFlash({
+        position: new THREE.Vector3(position.x, position.y, position.z),
+        direction: new THREE.Vector3(velocity.x, velocity.y, velocity.z).normalize(),
+        scale: ammo.presentation.trail?.flashScale ?? 1,
+        color: ammo.presentation.trailColor,
+      });
+      this.audio.playShot(ammo, clamp(position.x / WORLD.maxX, -0.8, 0.8));
+      return;
+    }
     const pan = clamp((event.collision?.point.x ?? 0) / WORLD.maxX, -0.8, 0.8);
     if (event.type === 'bounce') {
       this.audio.playImpact(pan);
