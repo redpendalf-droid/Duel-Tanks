@@ -286,7 +286,10 @@ export const AI = Object.freeze({
   }),
   planBudgetMs: 6,
   resumeBudgetMs: 4,
-  cacheLimit: 512,
+  cacheLimit: 1024,
+  positionSample: 8,
+  moveCost: Object.freeze({ classic: 3.5, duel: 1.5 }),
+  maxTurnSlices: 90,
   // Pass 1: a wide, cheap net over every usable round in the hand.
   coarseElevations: [14, 26, 38, 50, 62, 76],
   coarsePowers: [56, 68, 80, 92],

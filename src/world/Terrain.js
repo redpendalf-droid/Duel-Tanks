@@ -129,7 +129,7 @@ export class Terrain {
    * Bilinear height lookup used by every physics query in the game.
    * Results stay valid until `revision` changes.
    */
-  heightAt(x, z) {
+  heightAt(x, z, transform = null) {
     const normalizedX = (x - WORLD.minX) / this.cellX;
     const normalizedZ = (z - WORLD.minZ) / this.cellZ;
     const ix = clamp(Math.floor(normalizedX), 0, this.verticesX - 2);
@@ -137,10 +137,14 @@ export class Terrain {
     const fx = clamp(normalizedX - ix, 0, 1);
     const fz = clamp(normalizedZ - iz, 0, 1);
 
-    const h00 = this.getHeightAtIndex(ix, iz);
-    const h10 = this.getHeightAtIndex(ix + 1, iz);
-    const h01 = this.getHeightAtIndex(ix, iz + 1);
-    const h11 = this.getHeightAtIndex(ix + 1, iz + 1);
+    const height = (vx, vz) => {
+      const y = this.getHeightAtIndex(vx, vz);
+      return transform ? transform(WORLD.minX + vx * this.cellX, WORLD.minZ + vz * this.cellZ, y) : y;
+    };
+    const h00 = height(ix, iz);
+    const h10 = height(ix + 1, iz);
+    const h01 = height(ix, iz + 1);
+    const h11 = height(ix + 1, iz + 1);
     const bottom = h00 * (1 - fx) + h10 * fx;
     const top = h01 * (1 - fx) + h11 * fx;
     return bottom * (1 - fz) + top * fz;
@@ -238,16 +242,19 @@ export class Terrain {
 
   /** The drill opens a driveable ramp along its underground path. */
   drillTunnel(path) {
-    if (path.length === 0) return false;
+    return this.carveTunnel(this.drillRamp(path), volume.tunnelCarveRadius, { height: volume.tunnelHeight, followFloor: true });
+  }
+
+  drillRamp(path) {
+    if (path.length === 0) return [];
     const entry = path[0];
     const entrance = this.heightAt(entry.x, entry.z);
     let distance = 0;
-    const ramp = path.map((point, i) => {
+    return path.map((point, i) => {
       if (i > 0) distance += Math.hypot(point.x - path[i - 1].x, point.z - path[i - 1].z);
       const bottom = Math.max(TERRAIN.floor, entrance - distance * volume.tunnelRampSlope, point.y - volume.hullSkin);
       return { ...point, y: bottom + volume.tunnelHeight / 2 };
     });
-    return this.carveTunnel(ramp, volume.tunnelCarveRadius, { height: volume.tunnelHeight, followFloor: true });
   }
 
   raiseWall(x, z, height, thickness = volume.wallThickness, width = volume.wallWidth) {

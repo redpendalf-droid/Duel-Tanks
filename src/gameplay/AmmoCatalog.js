@@ -291,6 +291,7 @@ const SPECS = {
     gravityScale: 1.06,
     uiColor: '#b2f0a0',
     uses: 3,
+    aim: { minElevation: -45 },
     terrain: { mode: 'tunnel', label: 'ПРОЛОЖЕНА ПРОЕЗЖАЯ НОРА' },
     dig: Object.freeze({
       depth: 13,
@@ -369,7 +370,7 @@ const SPECS = {
     gravityScale: 1.02,
     uiColor: '#ffd9a8',
     uses: 3,
-    terrain: Object.freeze({ mode: 'raise', height: 6.8, radiusScale: 1.35, label: 'НАСЫПАН ЗАВАЛ' }),
+    terrain: Object.freeze({ mode: 'raise', height: 8, radiusScale: 1.35, label: 'НАСЫПАН ЗАВАЛ' }),
     score: { weight: 1 },
     stats: Object.freeze({ damage: 0 }),
     presentation: {

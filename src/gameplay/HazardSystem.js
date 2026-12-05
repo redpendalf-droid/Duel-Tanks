@@ -62,7 +62,7 @@ function burnFalloff(terrain, zone, tank, center) {
   return distance <= zone.radius ? 1 - distance / zone.radius : null;
 }
 
-function burnDamage(terrain, zone, tank, center) {
+export function hazardDamage(terrain, zone, tank, center) {
   const falloff = burnFalloff(terrain, zone, tank, center);
   if (falloff === null) return 0;
   return Math.round(zone.damagePerTurn * (COMBAT.hazardEdgeDamageRatio + COMBAT.hazardFalloffDamageRatio * falloff));
@@ -216,7 +216,7 @@ export class HazardSystem {
       for (const tank of this.tanks) {
         if (!tank?.alive) continue;
         const center = tank.getDamageCenter();
-        const amount = burnDamage(this.terrain, zone, tank, center);
+        const amount = hazardDamage(this.terrain, zone, tank, center);
         if (amount <= 0) continue;
         const hit = this.combat?.applyHit({
           tank,
@@ -319,7 +319,7 @@ export class HazardSystem {
     if (!tank?.alive) return 0;
     let total = 0;
     const center = tank.getDamageCenter();
-    for (const zone of this.zones) total += burnDamage(this.terrain, zone, tank, center);
+    for (const zone of this.zones) total += hazardDamage(this.terrain, zone, tank, center);
     return total;
   }
 

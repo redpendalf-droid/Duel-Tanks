@@ -836,6 +836,7 @@ export function runProjectilePhases(state, context, options = {}) {
     sampleEvery = 3,
     targetPoint = null,
     onEvent = null,
+    trackTunnel = false,
   } = options;
 
   const flat = collect ? [{ ...state.position }] : [];
@@ -847,8 +848,10 @@ export function runProjectilePhases(state, context, options = {}) {
   let collision = null;
   let children = null;
   let steps = 0;
-  const recordImpact = (contact) => {
+  let tunnelPath = null;
+  const recordImpact = (contact, velocity = state.velocity) => {
     const impact = impactFromCollision(contact);
+    if (options.trackVelocity) impact.velocity = { ...velocity };
     impacts.push(impact);
     segment.impacts.push(impact);
   };
@@ -861,6 +864,10 @@ export function runProjectilePhases(state, context, options = {}) {
       targetPoint,
     });
     steps += 1;
+    if (trackTunnel) {
+      if (event?.type === 'transition' && state.phase === PHASE.DIGGING) tunnelPath = [{ ...event.collision.point }];
+      else if (tunnelPath && event?.type !== 'impact') tunnelPath.push({ ...state.position });
+    }
     if (collect && !event && !state.ray && steps % sampleEvery === 0) flat.push({ ...state.position });
 
     if (event) {
@@ -870,7 +877,7 @@ export function runProjectilePhases(state, context, options = {}) {
         continue;
       }
       if (event.type === 'bounce' || event.type === 'transition') {
-        if (event.collision?.continues) recordImpact(event.collision);
+        if (event.collision?.continues) recordImpact(event.collision, event.impactVelocity);
         if (collect && event.collision) flat.push({ ...event.collision.point });
         segment.to = flat.length;
         segment = { kind: state.phase, from: flat.length, to: flat.length, impacts: [] };
@@ -912,6 +919,7 @@ export function runProjectilePhases(state, context, options = {}) {
     duration: collision ? Math.max(state.time, impacts.at(-1)?.time ?? 0) : state.time,
     steps,
     timedOut: !collision && !children,
+    tunnelPath,
   };
 }
 
@@ -964,7 +972,7 @@ export function createShotLaunches(shot, ammo = shot.ammo) {
 /** Walks the same launch pattern and split tree used by ProjectileSystem. */
 export function simulateShot({
   shot, context, ignoreTankId = null, maxTime = BALLISTICS.maxFlightTime,
-  collect = true, sampleEvery = 3, targetPoint = null,
+  collect = true, sampleEvery = 3, targetPoint = null, trackTunnel = false,
 }) {
   const ammo = shot.ammo ?? null;
   if (ammo?.delivery === 'self') {
@@ -980,10 +988,11 @@ export function simulateShot({
   }));
   for (let index = 0; index < queue.length; index += 1) {
     const { state, start } = queue[index];
-    const run = runProjectilePhases(state, context, { ammo, ignoreTankId, maxTime, collect, sampleEvery, targetPoint });
+    const run = runProjectilePhases(state, context, { ammo, ignoreTankId, maxTime, collect, sampleEvery, targetPoint, trackTunnel, trackVelocity: ammo?.terrain?.chevron != null });
     const stage = state.stage ?? 0;
     const impact = run.collision && { ...run.collision, stage };
     if (index === 0) {
+      if (trackTunnel) result.tunnelPath = run.tunnelPath;
       result.trajectory = run.trajectory;
       result.segments = run.segments;
       result.splitPoint = run.splitPoint;

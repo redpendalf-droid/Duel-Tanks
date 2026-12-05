@@ -3,7 +3,7 @@ import { BALLISTICS, COMBAT, MOVE, TERRAIN, WORLD } from '../core/GameConfig.js'
 import { clamp, damp, lerp, smoothstep } from '../core/MathUtils.js';
 import { AMMO_ORDER, createAmmoInventory } from '../gameplay/AmmoCatalog.js';
 import { canStep, canStepTo, stepOptions, stepTarget } from '../gameplay/Movement.js';
-import { surfaceHullY } from '../gameplay/TankJump.js';
+import { terrainPose } from '../gameplay/BoardEvaluator.js';
 import { buildTankModel } from './TankModel.js';
 
 const DEG = Math.PI / 180;
@@ -261,6 +261,19 @@ export class Tank {
     };
   }
 
+  /** Predict the muzzle at an aim and terrain pose without moving the hull or turret. */
+  muzzleForAim(elevation, azimuth, pose = null) {
+    const { tilt, turret, gunPitch, muzzle } = this.visual;
+    const base = pose ?? { x: this.x, y: this.baseY, z: this.z, pitch: tilt.rotation.z, bank: tilt.rotation.x };
+    const gun = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), elevation * DEG);
+    const yaw = new THREE.Quaternion().setFromEuler(new THREE.Euler(turret.rotation.x, -this.facingSign * azimuth * DEG, turret.rotation.z));
+    const hull = this.model.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(base.bank, 0, base.pitch)));
+    const origin = muzzle.position.clone().applyQuaternion(gun).add(gunPitch.position).applyQuaternion(yaw)
+      .add(turret.position).applyQuaternion(hull).add(new THREE.Vector3(base.x, base.y, base.z));
+    const direction = new THREE.Vector3(1, 0, 0).applyQuaternion(gun).applyQuaternion(yaw).applyQuaternion(hull);
+    return { origin, direction };
+  }
+
   getHitBox() {
     const x = this.model.position.x;
     const y = this.baseY;
@@ -401,26 +414,15 @@ export class Tank {
     if (immediate) {
       this.idleTime = 0;
     }
-    const frontX = this.model.position.x + this.facingSign * 2.35;
-    const backX = this.model.position.x - this.facingSign * 2.35;
-    const z = this.model.position.z;
-    const front = this.terrain.heightAt(frontX, z);
-    const back = this.terrain.heightAt(backX, z);
-    const center = this.terrain.heightAt(this.x, z);
-    const volume = TERRAIN.volume;
-    const support = this.terrain.tankSupport?.(this.x, z, this.baseY, this.isMoving ? MOVE.maxRise / 3 : Infinity);
-    const roof = this.baseY + volume.hullHeight;
-    this.buried = center >= roof && this.terrain.isSolid?.(this.x, roof, z) === true && !support?.belowSurface;
-    this.inTunnel = !this.buried && (support?.inTunnel ?? false);
-    if (this.buried) return;
-    const left = this.terrain.heightAt(this.model.position.x, z - 1.5);
-    const right = this.terrain.heightAt(this.model.position.x, z + 1.5);
-    const onTunnelFloor = support?.belowSurface;
-    const groundTarget = onTunnelFloor ? support.y : surfaceHullY(front, back, center);
-    const targetTilt = onTunnelFloor ? 0 : Math.atan2(front - back, 4.7);
-    const targetBank = onTunnelFloor ? 0 : Math.atan2(right - left, 3.3) * 0.32;
+    const { y: groundTarget, pitch: targetTilt, bank: targetBank, belowSurface: onTunnelFloor, buried, inTunnel } = terrainPose(
+      this.terrain, { x: this.x, y: this.baseY, z: this.z }, this.facingSign,
+      this.isMoving ? MOVE.maxRise / 3 : Infinity,
+    );
+    this.buried = buried;
+    this.inTunnel = inTunnel;
+    if (buried) return;
 
-    if (immediate || onTunnelFloor || this.isMoving && support && this.terrain.volume.columns.size > 0) {
+    if (immediate || onTunnelFloor || this.isMoving && this.terrain.volume?.columns.size > 0) {
       this.baseY = groundTarget;
       this.visual.tilt.rotation.z = targetTilt;
       this.visual.tilt.rotation.x = targetBank;

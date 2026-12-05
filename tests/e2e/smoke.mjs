@@ -158,7 +158,7 @@ async function run() {
       const port = await getFreePort();
       url = `http://127.0.0.1:${port}/`;
       // --bypass-lock: a developer dev server may already own the project lock.
-      server = spawn(process.execPath, [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'], {
+      server = spawn(process.execPath, [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock', '--configLoader', 'runner'], {
         cwd: root,
         stdio: 'ignore',
         windowsHide: true,
@@ -513,7 +513,7 @@ async function run() {
     assert.equal(paired.move.steps, MOVE.stepsPerMatch - 2, 'Classic does not refill manoeuvre steps');
     assert.equal(paired.ammo.standard, 0, 'Classic cannot reuse the fired weapon');
     const firstEnemyMovesLeft = await page.evaluate(() => window.__game.enemy.moveSteps);
-    assert.equal(firstEnemyMovesLeft, MOVE.stepsPerMatch - 1, 'AI spent one match step before firing');
+    assert.ok([MOVE.stepsPerMatch, MOVE.stepsPerMatch - 1].includes(firstEnemyMovesLeft), 'AI may stay or spend one match step before firing');
     const slotScores = await page.evaluate(() => ({
       player: document.querySelector('[data-score="player"] [data-score-value]').textContent,
       enemy: document.querySelector('[data-score="enemy"] [data-score-value]').textContent,

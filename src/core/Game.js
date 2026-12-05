@@ -107,6 +107,7 @@ export class Game {
       terrain: this.world.terrain,
       combat: this.combat,
       tanks: this.tanks,
+      hazards: this.hazards,
       difficulty: AI.matchDifficulty,
     });
 
@@ -498,6 +499,7 @@ export class Game {
     if (!this.isBattleActive()) return;
     this.clearTimers();
     this.activeSide = 'enemy';
+    this.enemyPlan = null;
     this.state = 'enemy_thinking';
     this.player.setActive(false);
     this.enemy.setActive(true);
@@ -511,12 +513,32 @@ export class Game {
     this.schedule(TURN.aiThinkDelay / 1000, () => this.beginEnemyManeuver());
   }
 
-  beginEnemyManeuver() {
+  enemyTactics() {
+    const scored = isScoredMode(this.mode);
+    return {
+      scored,
+      remaining: getMode(this.mode).volleys - this.volleyIndex,
+      ahead: scored && this.scores.enemy > this.scores.player,
+    };
+  }
+
+  beginEnemyManeuver(resuming = false) {
     if (this.state !== 'enemy_thinking' || !this.enemy.alive) return;
-    // Close long distances one step at a time. Position-aware shot planning
-    // can choose another strategy later without changing the movement rules.
-    const gap = (this.player.x - this.enemy.x) * this.enemy.facingSign;
-    if (gap > AI.valuation.far.distance && this.enemy.beginStep(1)) {
+    let plan;
+    try {
+      plan = resuming ? this.ai.resumeTurn() : this.ai.startTurn(this.enemyTactics());
+    } catch (error) {
+      console.error('AI manoeuvre planning failed', error);
+    }
+    if (plan?.truncated) {
+      this.schedule(0, () => this.beginEnemyManeuver(true));
+      return;
+    }
+    if (plan?.action === 'excavate') {
+      this.excavateTurn(this.enemy);
+      return;
+    }
+    if (plan?.action === 'move' && this.enemy.beginStep(plan.direction)) {
       this.state = 'enemy_move';
       this.hud.setPhase('enemy_move', { side: 'enemy' });
       return;
@@ -531,6 +553,7 @@ export class Game {
       return;
     }
     this.state = 'enemy_aiming';
+    this.enemyAimWait = 0;
     this.hud.setPhase('enemy_aiming', {
       side: 'enemy',
       sub: 'ОРУДИЕ НАВОДИТСЯ · РАСЧЁТ',
@@ -539,7 +562,7 @@ export class Game {
       if (this.state !== 'enemy_aiming' || !this.enemy.alive) return;
       let plan;
       try {
-        plan = this.ai.planShot();
+        plan = this.ai.planShot({ tactics: this.enemyTactics() });
       } catch (error) {
         console.error('AI planning failed', error);
         plan = null;
@@ -599,6 +622,11 @@ export class Game {
     }
     const plan = this.enemyPlan;
     if (!plan) return;
+    if (plan.truncated && (this.enemyAimWait ?? 0) < AI.maxTurnSlices) {
+      this.enemyAimWait = (this.enemyAimWait ?? 0) + 1;
+      this.schedule(0, () => this.fireEnemy());
+      return;
+    }
     const { ammoId } = plan;
     if (!this.enemy.canUseAmmo(ammoId)) {
       this.switchTurn();

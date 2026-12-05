@@ -1,9 +1,12 @@
 import { minAimElevation, payloadOf } from './WeaponSpec.js';
 import * as THREE from 'three';
-import { AI, BALLISTICS, WORLD } from '../core/GameConfig.js';
+import { AI, BALLISTICS, MODES, WORLD } from '../core/GameConfig.js';
 import { clamp, gaussianRandom } from '../core/MathUtils.js';
-import { AMMO, AMMO_ORDER, powerToSpeed } from './AmmoCatalog.js';
-import { simulateShot } from './Ballistics.js';
+import { AMMO, AMMO_ORDER, getStageAmmo, powerToSpeed } from './AmmoCatalog.js';
+import { directionFromAngles, simulateShot } from './Ballistics.js';
+
+import { BoardEvaluator } from './BoardEvaluator.js';
+import { scoreHit } from './BattleRules.js';
 
 const _impact = new THREE.Vector3();
 const _shooterCenter = new THREE.Vector3();
@@ -27,12 +30,13 @@ const now = () => performance.now();
  * (round, angles, power, terrain revision, target hull).
  */
 export class AIController {
-  constructor({ shooter, target, terrain, combat, tanks, difficulty = AI.defaultDifficulty }) {
+  constructor({ shooter, target, terrain, combat, hazards, tanks, difficulty = AI.defaultDifficulty }) {
     this.shooter = shooter;
     this.target = target;
     this.terrain = terrain;
     this.combat = combat;
     this.tanks = tanks;
+    this.boardEvaluator = new BoardEvaluator({ terrain, combat, hazards, target });
     this.difficulty = difficulty;
     this.missStreak = 0;
     this.lastPlan = null;
@@ -101,7 +105,7 @@ export class AIController {
       .filter((id) => {
         const entry = this.ammoTable(id);
         // A scarce round is held back while the target is nearly finished.
-        if (entry.minTargetRatio && situation.targetRatio < entry.minTargetRatio) return false;
+        if (!situation.scored && entry.minTargetRatio && situation.targetRatio < entry.minTargetRatio) return false;
         return true;
       })
       .slice(0, AI.maxWeapons);
@@ -174,7 +178,13 @@ export class AIController {
       let cost = entry.cost ?? 0;
       if (this.shooter.inventory[candidate.ammoId] <= 1) cost += AI.valuation.lastRoundCost;
 
-      let score = candidate.score * (1 - cost);
+      let score = candidate.score - Math.max(0, candidate.score) * cost;
+      if (situation.tactical) {
+        if (!situation.scored && candidate.damage >= this.target.health) score += 100;
+        if (situation.remaining <= 1 && situation.scored) score = candidate.score;
+        if (!best || score > best.adjustedScore) best = { ...candidate, adjustedScore: score };
+        continue;
+      }
       if (this.target.health - candidate.damage <= 0) score += AI.valuation.lethalBonus;
       if (entry.finishRatio && situation.targetRatio <= entry.finishRatio) {
         score += entry.finishBonus ?? 0;
@@ -195,6 +205,10 @@ export class AIController {
 
   /** One candidate: simulate it, price it, remember it. */
   evaluateShot({ ammoId, elevation, power, azimuth = 0, situation, sampleEvery = 5 }) {
+    const ammo = AMMO[ammoId];
+    if (elevation < minAimElevation(ammo) || power < BALLISTICS.minPower) return null;
+    const shooter = situation.position?.shooter ?? this.shooter;
+    const pose = situation.position?.pose;
     const cacheKey = [
       ammoId,
       elevation.toFixed(2),
@@ -203,22 +217,37 @@ export class AIController {
       sampleEvery,
       this.terrain.revision ?? 0,
       situation.targetHull,
-      this.shooter.x.toFixed(1),
+      shooter.x, shooter.baseY, shooter.z, pose?.pitch, pose?.bank,
+      situation.tactical ? `${situation.scored}:${situation.remaining}:${situation.ahead}:${shooter.health}:${this.shooter.moveSteps}:${situation.board.fire}:${shooter.inTunnel}:${this.target.inTunnel}:${this.target.buried}` : '',
     ].join('|');
     const cached = this.cache.get(cacheKey);
-    if (cached) return cached;
+    if (this.cache.has(cacheKey)) return cached;
 
-    const ammo = AMMO[ammoId];
-    const shooter = this.shooter;
     const target = this.target;
-    const previousElevation = shooter.aim.elevation;
-    const previousAzimuth = shooter.aim.azimuth;
-    shooter.setAim(elevation, azimuth, true, minAimElevation(ammo));
-    shooter.snapAim();
-    const muzzle = shooter.getMuzzleState();
+    const liveShooter = this.shooter;
+    let muzzle;
+    if (liveShooter.muzzleForAim) {
+      muzzle = liveShooter.muzzleForAim(elevation, azimuth, pose);
+    } else if (pose) {
+      const origin = liveShooter.getMuzzleState().origin;
+      muzzle = {
+        origin: { x: origin.x + pose.x - liveShooter.x, y: origin.y + pose.y - liveShooter.baseY, z: origin.z + pose.z - liveShooter.z },
+        direction: directionFromAngles(elevation, azimuth, liveShooter.facingSign ?? 1),
+      };
+    } else {
+      const previous = { ...liveShooter.aim };
+      try {
+        liveShooter.setAim(elevation, azimuth, true, minAimElevation(ammo));
+        liveShooter.snapAim();
+        muzzle = liveShooter.getMuzzleState();
+      } finally {
+        Object.assign(liveShooter.aim, previous);
+        liveShooter.applyAim?.();
+      }
+    }
     const speed = powerToSpeed(power, ammo, BALLISTICS);
     const shot = {
-      position: muzzle.origin,
+      position: ammo.delivery === 'self' ? { x: shooter.x, y: shooter.baseY, z: shooter.z } : muzzle.origin,
       direction: muzzle.direction,
       speed,
       power,
@@ -227,14 +256,15 @@ export class AIController {
     };
     const prediction = simulateShot({
       shot,
-      context: this.createContext(),
+      context: pose ? { terrain: this.terrain, tanks: [shooter, target] } : this.createContext(),
       ignoreTankId: shooter.id,
       collect: true,
       sampleEvery,
       targetPoint: target.getDamageCenter(),
+      trackTunnel: situation.tactical && ammo.id === 'digger',
     });
-    shooter.setAim(previousElevation, previousAzimuth, true);
     this.simulations += 1;
+    if (this.search?.situation === situation) this.search.simulations += 1;
 
     if (!prediction.impacts.length) {
       this.remember(cacheKey, null);
@@ -244,33 +274,47 @@ export class AIController {
     let damage = 0;
     let direct = false;
     let closestDistance = Number.POSITIVE_INFINITY;
-    let mainImpact = null;
+    let selfDamage = 0;
+    let points = 0;
+    const contacts = [];
+    const targetCenter = target.getDamageCenter();
     for (const impact of prediction.impacts) {
       if (impact.dud || impact.trace || impact.type === 'out' || impact.type === 'expired') continue;
-      mainImpact ??= impact;
+      contacts.push(impact);
       _impact.set(impact.point.x, impact.point.y, impact.point.z);
-      closestDistance = Math.min(closestDistance, _impact.distanceTo(_targetCenter));
+      closestDistance = Math.min(closestDistance, _impact.distanceTo(targetCenter));
       if (impact.type === 'tank' && impact.tankId === target.id) direct = true;
       // The commander prices a shot with exactly the estimator the HUD uses,
       // which is the estimator the live explosion obeys.
-      damage += this.combat.estimateImpactDamage({ impact, ammo, targetTank: target });
+      const enemyHit = this.combat.estimateImpactDamage({ impact, ammo, targetTank: target });
+      const ownHit = this.combat.estimateImpactDamage({ impact, ammo, targetTank: shooter });
+      damage += enemyHit;
+      selfDamage += ownHit;
+      if (situation.scored) {
+        const stage = getStageAmmo(ammo, impact.stage);
+        const options = { directBonus: MODES.classic.scoreDirectBonus };
+        const enemyDirect = impact.type === 'tank' && impact.tankId === target.id;
+        const ownDirect = impact.type === 'tank' && impact.tankId === shooter.id;
+        const base = payloadOf(stage, 'explosion')?.damage ?? 0;
+        if (enemyHit) points += scoreHit({ amount: enemyDirect ? base : enemyHit, direct: enemyDirect }, stage, options);
+        if (ownHit) points += scoreHit({ amount: ownDirect ? base : ownHit, direct: ownDirect, self: true }, stage, options);
+      }
     }
 
     let minClearance = Number.POSITIVE_INFINITY;
-    const points = prediction.trajectory ?? [];
-    for (let i = 1; i < points.length - 1; i += 1) {
-      const point = points[i];
+    const trajectory = prediction.trajectory ?? [];
+    for (let i = 1; i < trajectory.length - 1; i += 1) {
+      const point = trajectory[i];
       minClearance = Math.min(minClearance, point.y - this.terrain.heightAt(point.x, point.z));
     }
     if (!Number.isFinite(minClearance)) minClearance = 0;
 
-    const selfDamage = mainImpact
-      ? this.combat.estimateImpactDamage({ impact: mainImpact, ammo, targetTank: shooter })
-      : 0;
-
     const weights = AI.valuation;
-    let score = damage;
-    if (direct) score += weights.directBonus;
+    const effect = situation.tactical
+      ? this.boardEvaluator.effect({ ammo, impacts: contacts, prediction, shooter, situation })
+      : { value: 0 };
+    let score = situation.scored ? points : damage;
+    if (direct && !situation.scored && (!situation.tactical || damage > 0)) score += weights.directBonus;
     if (!Number.isFinite(closestDistance)) closestDistance = weights.noImpactDistance;
     score -= Math.min(weights.maxMissPenalty, closestDistance * weights.missPenaltyPerUnit);
     // A bouncing shell spends its flight rolling, and a long arc is not a
@@ -279,11 +323,14 @@ export class AIController {
     score -= Math.min(weights.maxFlightPenalty, prediction.duration * flightWeight);
     score += clamp((minClearance - weights.clearanceBaseline) * weights.clearanceBonusPerUnit, 0, weights.maxClearanceBonus);
     score -= Math.max(0, weights.lowAngleThreshold - elevation) * weights.lowAnglePenaltyPerDegree;
-    score -= target.alive ? selfDamage * weights.selfDamagePenalty : 0;
+    if (!situation.scored) score -= selfDamage * weights.selfDamagePenalty;
+    score += effect.value;
 
     const candidate = {
       ammoId,
       ammo,
+      tactic: effect.tactic,
+      points,
       elevation,
       power,
       azimuth,
@@ -325,6 +372,27 @@ export class AIController {
         const elevations = this.offsets(center, 4, 1).filter((elevation) => elevation >= minimum);
         return elevations.map((elevation) => ({ ammoId, elevation, powers: [BALLISTICS.initialPower], sampleEvery: AI.coarseSample }));
       }
+      if (situation.tactical && ammo.terrain?.mode === 'tunnel' && !ammo.terrain.boreRadius) {
+        for (const elevation of [-45, -38, -30, -22, -14, 8, 14]) {
+          rows.push({ ammoId, elevation, powers: [30, 34, 38, 42, 48], sampleEvery: AI.positionSample });
+        }
+      }
+      if (situation.tactical && ['wall', 'raise'].includes(ammo.terrain?.mode)) {
+        for (const elevation of [8, 12, 18, 24]) {
+          rows.push({ ammoId, elevation, powers: [30, 34, 38, 42, 46, 50, 54], sampleEvery: AI.positionSample });
+        }
+      }
+      if (situation.tactical && ammo.terrain?.mode === 'raise') {
+        // Ground just outside the hull can raise a taller mound than an airburst.
+        const azimuth = 180 / Math.PI * Math.atan2(this.target.z - this.shooter.z, Math.abs(this.target.x - this.shooter.x));
+        const edge = 180 / Math.PI * Math.atan2(2.15, Math.abs(this.target.x - this.shooter.x));
+        for (const offset of [-edge, edge]) {
+          const aim = clamp(azimuth + offset, BALLISTICS.minAzimuth, BALLISTICS.maxAzimuth);
+          for (const elevation of AI.coarseElevations) {
+            rows.push({ ammoId, elevation, azimuth: aim, powers: AI.coarsePowers, sampleEvery: AI.coarseSample });
+          }
+        }
+      }
       for (const elevation of AI.coarseElevations) {
         rows.push({ ammoId, elevation, powers: AI.coarsePowers, sampleEvery: AI.coarseSample });
       }
@@ -349,7 +417,7 @@ export class AIController {
       const powers = ammo.delivery === 'hitscan' ? [center.power] : this.offsets(center.power, powerSpan, powerStep).filter(
         (power) => power >= BALLISTICS.minPower && power <= BALLISTICS.maxPower,
       );
-      rows.push({ ammoId, elevation, powers, sampleEvery });
+      if (powers.length) rows.push({ ammoId, elevation, azimuth: center.azimuth, powers, sampleEvery });
     }
     return rows;
   }
@@ -367,10 +435,10 @@ export class AIController {
     for (const candidate of coarse) {
       if (!candidate) continue;
       const current = perWeapon.get(candidate.ammoId);
-      if (!current || candidate.score > current.score) perWeapon.set(candidate.ammoId, candidate);
+      if (!current || this.rank(candidate) > this.rank(current)) perWeapon.set(candidate.ammoId, candidate);
     }
     const top = [...perWeapon.values()]
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => this.rank(b) - this.rank(a))
       .slice(0, AI.refineWeapons);
     const queue = [];
     for (const center of top) {
@@ -387,21 +455,24 @@ export class AIController {
     return { queue, top };
   }
 
-  applyRow(row, situation, results) {
-    for (const power of row.powers) {
-      const candidate = this.evaluateShot({
-        ammoId: row.ammoId,
-        elevation: row.elevation,
-        power,
-        situation,
-        sampleEvery: row.sampleEvery,
-      });
-      if (candidate) results.push(candidate);
-    }
+  applyRow(queue, situation, results) {
+    const row = queue[0];
+    const power = row.powers[row.cursor ?? 0];
+    row.cursor = (row.cursor ?? 0) + 1;
+    if (row.cursor >= row.powers.length) queue.shift();
+    const candidate = this.evaluateShot({
+      ammoId: row.ammoId,
+      elevation: row.elevation,
+      azimuth: row.azimuth,
+      power,
+      situation,
+      sampleEvery: row.sampleEvery,
+    });
+    if (candidate) results.push(candidate);
   }
 
   /**
-   * One unit of work: a single grid row. Returns false when the search is over,
+   * One unit of work: a single trajectory. Returns false when the search is over,
    * which keeps long searches splittable across frames.
    */
   advanceSearch() {
@@ -417,7 +488,7 @@ export class AIController {
 
     if (search.phase === 'coarse') {
       if (search.queue.length) {
-        this.applyRow(search.queue.shift(), search.situation, search.coarse);
+        this.applyRow(search.queue, search.situation, search.coarse);
         return true;
       }
       const { queue, top } = this.buildRefineQueue(search.situation, search.coarse);
@@ -434,7 +505,7 @@ export class AIController {
 
     if (search.phase === 'refine') {
       if (search.queue.length) {
-        this.applyRow(search.queue.shift(), search.situation, search.refine);
+        this.applyRow(search.queue, search.situation, search.refine);
         return true;
       }
       const best = this.bestOf(search.refine, search.refineCenters);
@@ -457,7 +528,7 @@ export class AIController {
 
     if (search.phase === 'polish') {
       if (search.queue.length) {
-        this.applyRow(search.queue.shift(), search.situation, search.polish);
+        this.applyRow(search.queue, search.situation, search.polish);
         return true;
       }
       search.best = this.bestOf(search.polish, [search.best]);
@@ -472,13 +543,18 @@ export class AIController {
     let best = null;
     for (const candidate of candidates) {
       if (!candidate) continue;
-      if (!best || candidate.score > best.score) best = candidate;
+      if (!best || this.rank(candidate) > this.rank(best)) best = candidate;
     }
     for (const candidate of fallback) {
       if (!candidate) continue;
-      if (!best || candidate.score > best.score) best = candidate;
+      if (!best || this.rank(candidate) > this.rank(best)) best = candidate;
     }
     return best;
+  }
+
+  rank(candidate) {
+    if (!this.search?.situation?.tactical) return candidate.score;
+    return this.chooseAmmo([candidate], this.search.situation).adjustedScore;
   }
 
   /** Runs the search until the deadline; returns true when it is finished. */
@@ -516,9 +592,64 @@ export class AIController {
     return search;
   }
 
-  planShot({ budgetMs = AI.planBudgetMs } = {}) {
+  tacticalSituation(position, options) {
+    const board = this.boardEvaluator.describe(position.shooter);
+    return {
+      ...options, board, position, tactical: true,
+      distance: board.distance, ownRatio: this.shooter.getHealthRatio(),
+      targetRatio: this.target.getHealthRatio(), targetHull: `${this.target.id}:${this.target.x}:${this.target.baseY}:${this.target.z}:${this.target.health}`,
+    };
+  }
+
+  startTurn(options, budgetMs = AI.planBudgetMs) {
+    if (this.shooter.buried) return { action: 'excavate', truncated: false };
+    const positions = this.boardEvaluator.positions(this.shooter).map((position) => this.tacticalSituation(position, options));
+    const original = positions[0];
+    const queue = [];
+    // Compare a small, identical subset of shots at each legal position.
+    for (const ammoId of this.usableAmmo(original)) {
+      for (const [elevation, power] of [[26, 68], [38, 80], [50, 80], [62, 92]]) {
+        for (const situation of positions) queue.push({ ammoId, elevation, power, situation, sampleEvery: AI.positionSample });
+      }
+    }
+    if (positions.length === 1) return { action: 'stay', direction: 0, truncated: false };
+    this.maneuver = { positions, queue, index: 0, scores: new Map(), slices: 0 };
+    return this.resumeTurn(budgetMs);
+  }
+
+  resumeTurn(budgetMs = AI.resumeBudgetMs) {
+    const search = this.maneuver;
+    const deadline = now() + budgetMs;
+    while (search.index < search.queue.length && now() < deadline) {
+      const probe = search.queue[search.index++];
+      const candidate = this.evaluateShot(probe);
+      if (!candidate) continue;
+      const score = this.chooseAmmo([candidate], probe.situation).adjustedScore;
+      search.scores.set(probe.situation, Math.max(search.scores.get(probe.situation) ?? -Infinity, score));
+    }
+    // Finish each group of matching probes before comparing positions.
+    if (search.index < search.queue.length && (++search.slices < AI.maxTurnSlices || search.index % search.positions.length !== 0)) {
+      return { truncated: true };
+    }
+    const original = search.positions[0];
+    const base = search.scores.get(original) ?? -10;
+    let best = { direction: 0, value: base };
+    for (const situation of search.positions.slice(1)) {
+      const benefit = this.boardEvaluator.positionValue(situation.board, original.board, original);
+      const cost = original.scored ? AI.moveCost.classic : AI.moveCost.duel;
+      const shot = search.scores.get(situation) ?? -10;
+      // A sparse probe can miss by a few units. Limit its influence until
+      // the full search has refined the shot at the selected position.
+      const value = base + clamp(shot - base, -12, 12) + benefit - cost;
+      if (value > best.value) best = { direction: situation.position.direction, value };
+    }
+    this.maneuver = null;
+    return { action: best.direction ? 'move' : 'stay', direction: best.direction, truncated: false };
+  }
+
+  planShot({ budgetMs = AI.planBudgetMs, tactics = null } = {}) {
     this.thinking = true;
-    const situation = this.describeSituation();
+    const situation = tactics ? this.tacticalSituation({ shooter: this.shooter }, tactics) : this.describeSituation();
     const previousElevation = this.shooter.aim.elevation;
     const previousAzimuth = this.shooter.aim.azimuth;
     const search = this.beginSearch(situation);
@@ -547,7 +678,7 @@ export class AIController {
     if (!search) {
       return this.fallbackPlan();
     }
-    const pool = search.polish.length
+    const pool = search.situation.tactical ? [...search.coarse, ...search.refineCenters, ...search.refine, ...search.polish] : search.polish.length
       ? search.polish
       : search.refine.length
         ? search.refine
@@ -576,18 +707,19 @@ export class AIController {
     const powerSigma = (error.powerSigma + skillError * error.powerSkillScale) * missRelief;
     const azimuthSigma = (error.azimuthSigma + skillError * error.azimuthSkillScale) * missRelief;
 
+    const aimError = situation.tactical && (best.tactic || (situation.scored && situation.remaining <= 1)) ? 0 : 1;
     const elevation = clamp(
-      best.elevation + gaussianRandom() * angleSigma,
+      best.elevation + aimError * gaussianRandom() * angleSigma,
       minAimElevation(best.ammo),
       BALLISTICS.maxElevation,
     );
     const power = clamp(
-      best.power + gaussianRandom() * powerSigma,
+      best.power + aimError * gaussianRandom() * powerSigma,
       BALLISTICS.minPower,
       BALLISTICS.maxPower,
     );
     const azimuth = clamp(
-      best.azimuth + gaussianRandom() * azimuthSigma,
+      best.azimuth + aimError * gaussianRandom() * azimuthSigma,
       BALLISTICS.minAzimuth,
       BALLISTICS.maxAzimuth,
     );
@@ -604,6 +736,8 @@ export class AIController {
       power,
       azimuth,
       expectedDamage: best.damage,
+      expectedPoints: best.points,
+      tactic: best.tactic,
       direct: best.direct,
       confidence: clamp(baseConfidence + best.score / confidenceScoreScale, minConfidence, maxConfidence),
       predictedImpact: best.prediction.impacts[0]?.point ?? null,
@@ -692,6 +826,7 @@ export class AIController {
     this.lastPlan = null;
     this.thinking = false;
     this.search = null;
+    this.maneuver = null;
     this.cache.clear();
     this.simulations = 0;
   }
