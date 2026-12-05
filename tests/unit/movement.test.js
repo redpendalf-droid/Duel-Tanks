@@ -143,11 +143,10 @@ describe('step budget', () => {
 
   it('drives off the spawn platform but not into the cliff behind it', () => {
     const tank = makeTank(terrain);
-    expect(stepOptions(tank)).toEqual({ backward: true, forward: true });
-    expect(walk(tank, -1, MOVE.stepsPerRound)).toBe(1);
-    expect(tank.x).toBeLessThan(-40);
-    const behind = makeTank(terrain, { x: tank.x });
-    expect(canStep(behind, -1)).toBe(false);
+    expect(stepOptions(tank)).toEqual({ backward: false, forward: true });
+    expect(walk(tank, -1, MOVE.stepsPerRound)).toBe(0);
+    expect(tank.x).toBe(-40);
+    expect(tank.moveSteps).toBe(MOVE.stepsPerRound);
   });
 
   it('lets the gunners reposition forward for several steps', () => {

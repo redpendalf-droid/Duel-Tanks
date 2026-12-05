@@ -14,7 +14,9 @@ import {
 } from './GameConfig.js';
 import { clamp, mulberry32 } from './MathUtils.js';
 import { EventBus } from './EventBus.js';
-import { AMMO, AMMO_ORDER, dealHand, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
+import {
+  AMMO, AMMO_ORDER, createDraft, dealDuelHand, getAmmo, handWithRounds, pickDraftRound, powerToSpeed,
+} from '../gameplay/AmmoCatalog.js';
 import { simulateShot } from '../gameplay/Ballistics.js';
 import {
   OUTCOME_REASON,
@@ -166,6 +168,7 @@ export class Game {
         moveStep: (direction) => this.movePlayer(direction),
         readyToFire: () => this.finishMovePhase(),
         setMode: (modeId) => this.setMode(modeId),
+        pickShop: (id) => this.pickShop(id),
         acceptShop: () => this.acceptShop(),
         toggleMute: (muted) => this.audio.setMuted(muted),
       },
@@ -271,7 +274,7 @@ export class Game {
     // that has already been launched.
     if (this.state !== 'menu' && this.state !== 'game_over') return;
     this.audio.unlock();
-    this.beginBattle({ withShop: true });
+    this.beginBattle();
   }
 
   /** Draws a fresh hand stream; both crews drink from it. */
@@ -281,33 +284,34 @@ export class Game {
     return this.handSeed;
   }
 
-  createPlayerHand() {
-    if (!getMode(this.mode).training) return dealHand(this.handRng);
-    return {
-      ids: [...AMMO_ORDER],
-      inventory: Object.fromEntries(AMMO_ORDER.map((id) => [id, Infinity])),
-    };
-  }
-
-  /** Installs both loadouts and selects the first usable player round. */
-  dealHands() {
-    const player = this.createPlayerHand();
-    const enemy = getMode(this.mode).training ? { ids: [], inventory: {} } : dealHand(this.handRng);
+  installHands(player, enemy) {
     this.playerHand = player.ids;
     this.enemyHand = enemy.ids;
     this.player.setHand(player.ids, player.inventory);
     this.enemy.setHand(enemy.ids, enemy.inventory);
-    this.selectedAmmo = this.playerHand.find((id) => this.player.canUseAmmo(id)) ?? this.playerHand[0];
+    this.selectedAmmo = this.playerHand.find((id) => this.player.canUseAmmo(id)) ?? null;
     this.hud.setHand(this.playerHand, this.player.inventory);
     return { player: this.playerHand, enemy: this.enemyHand };
   }
 
-  /**
-   * The Weapon Shop stands between the menu and the first turn: both hands are
-   * inspected there, and the battle begins once the player accepts them.
-   */
+  dealHands() {
+    if (this.mode === 'classic') return;
+    if (getMode(this.mode).training) {
+      return this.installHands(handWithRounds(AMMO_ORDER, Infinity), handWithRounds([], 0));
+    }
+    return this.installHands(dealDuelHand(this.handRng), dealDuelHand(this.handRng));
+  }
+
+  pickShop(id) {
+    if (this.state !== 'shop' || !pickDraftRound(this.draft, id)) return false;
+    this.audio.playUi();
+    this.hud.updateShopDraft(this.draft);
+    return true;
+  }
+
   acceptShop() {
-    if (this.state !== 'shop') return;
+    if (this.state !== 'shop' || this.draft.player.length !== this.draft.picksPerSide) return;
+    this.installHands(handWithRounds(this.draft.player, 1), handWithRounds(this.draft.enemy, 1));
     this.audio.unlock();
     this.audio.playUi();
     this.hud.hideShop();
@@ -315,7 +319,7 @@ export class Game {
     this.startPlayerTurn(true);
   }
 
-  beginBattle({ withShop = false } = {}) {
+  beginBattle() {
     // Leave the terminal state before startPlayerTurn(): its game-over guard
     // would otherwise soft-lock every restart from the result screen.
     this.state = 'menu';
@@ -323,7 +327,7 @@ export class Game {
     this.world.reset();
     this.projectiles.clear();
     this.combat.clear();
-    const { training, preserveArmour } = getMode(this.mode);
+    const { preserveArmour } = getMode(this.mode);
     this.combat.preserveArmour = Boolean(preserveArmour);
     this.hazards.clear();
     this.ai.reset();
@@ -336,7 +340,11 @@ export class Game {
     this.scores = { player: 0, enemy: 0 };
     this.activeSide = 'player';
     this.outcome = null;
-    if (withShop) this.reseedHands();
+    this.reseedHands();
+    this.draft = null;
+    this.enemyPlan = null;
+    this.player.beginTurnMove(this.moveBudget());
+    this.enemy.beginTurnMove(this.moveBudget());
     this.outcomeReason = null;
     this.stats = this.createStats();
     this.playerAim = {
@@ -355,29 +363,30 @@ export class Game {
     this.predictionDirty = true;
     this.hud.reset();
     this.hud.setMuted(this.audio.muted);
-    this.dealHands();
-    this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
     this.syncMode();
     this.world.cameraRig.reset();
-    if (withShop && !training) {
+    if (this.mode === 'classic') {
+      this.installHands(handWithRounds([], 0), handWithRounds([], 0));
+      this.draft = createDraft(this.handRng);
       this.state = 'shop';
-      this.hud.showShop({
-        seed: this.handSeed,
-        player: { title: 'ВАШ ЭКИПАЖ', ids: this.playerHand, inventory: this.player.inventory },
-        enemy: { title: 'ЭКИПАЖ ЦЕРБЕРА', ids: this.enemyHand, inventory: this.enemy.inventory },
-        mode: getMode(this.mode),
-      });
+      this.hud.showShop({ seed: this.handSeed, draft: this.draft });
       this.hud.setPhase('shop', { side: 'player', busy: false });
       return;
     }
+    this.dealHands();
     this.startPlayerTurn(true);
   }
 
   restartBattle() {
     this.audio.unlock();
     this.audio.playUi();
-    this.beginBattle({ withShop: true });
+    this.beginBattle();
+  }
+
+  moveBudget() {
+    if (getMode(this.mode).training) return Infinity;
+    return this.mode === 'classic' ? MOVE.stepsPerMatch : MOVE.stepsPerRound;
   }
 
   startPlayerTurn(initial = false) {
@@ -387,7 +396,7 @@ export class Game {
     // The turn opens on manoeuvre: the player spends steps, then switches to
     // gunnery (which is the only state that may fire).
     this.state = 'player_move';
-    this.player.beginTurnMove(getMode(this.mode).training ? Infinity : MOVE.stepsPerRound);
+    if (this.mode !== 'classic') this.player.beginTurnMove(this.moveBudget());
     this.player.setActive(true);
     this.enemy.setActive(false);
     this.ensureSelectedAmmo();
@@ -478,7 +487,8 @@ export class Game {
       active: this.state === 'player_move',
       isMoving: this.player.isMoving,
       stepsLeft: this.player.moveSteps,
-      stepsTotal: getMode(this.mode).training ? Infinity : MOVE.stepsPerRound,
+      stepsTotal: this.moveBudget(),
+      scope: getMode(this.mode).training ? 'unlimited' : this.mode === 'classic' ? 'match' : 'round',
       canStepBackward: Boolean(options.backward),
       canStepForward: Boolean(options.forward),
     });
@@ -496,11 +506,26 @@ export class Game {
     this.hud.setPhase('enemy_thinking', { side: 'enemy' });
     this.hud.showBanner('ПРОТИВНИК', 'ЦЕЛЬ ЗАХВАЧЕНА', 'РАСЧЁТ БАЛЛИСТИЧЕСКОГО РЕШЕНИЯ', 'enemy', TURN.enemyThinkBannerDuration);
     this.audio.playTurn('enemy');
-    this.schedule(TURN.aiThinkDelay / 1000, () => this.beginEnemySolution());
+    if (this.mode === 'duel') this.enemy.beginTurnMove(MOVE.stepsPerRound);
+    if (!this.enemyHand.some((id) => this.enemy.canUseAmmo(id))) this.redealHand(this.enemy);
+    this.schedule(TURN.aiThinkDelay / 1000, () => this.beginEnemyManeuver());
+  }
+
+  beginEnemyManeuver() {
+    if (this.state !== 'enemy_thinking' || !this.enemy.alive) return;
+    // Close long distances one step at a time. Position-aware shot planning
+    // can choose another strategy later without changing the movement rules.
+    const gap = (this.player.x - this.enemy.x) * this.enemy.facingSign;
+    if (gap > AI.valuation.far.distance && this.enemy.beginStep(1)) {
+      this.state = 'enemy_move';
+      this.hud.setPhase('enemy_move', { side: 'enemy' });
+      return;
+    }
+    this.beginEnemySolution();
   }
 
   beginEnemySolution() {
-    if (this.state !== 'enemy_thinking' || !this.enemy.alive) return;
+    if (!['enemy_thinking', 'enemy_move'].includes(this.state) || !this.enemy.alive) return;
     if (this.enemy.buried) {
       this.excavateTurn(this.enemy);
       return;
@@ -519,18 +544,19 @@ export class Game {
         console.error('AI planning failed', error);
         plan = null;
       }
-      if (!plan) {
+      if (!plan || !this.enemy.canUseAmmo(plan.ammoId)) {
+        const ammoId = this.enemyHand.find((id) => this.enemy.canUseAmmo(id));
+        if (!ammoId) {
+          this.switchTurn();
+          return;
+        }
         plan = {
-          ammoId: 'standard',
+          ammoId,
           elevation: BALLISTICS.initialElevation,
           power: AI.emergencyPower,
           azimuth: BALLISTICS.initialAzimuth,
           expectedDamage: 0,
         };
-      }
-      if (!this.enemy.canUseAmmo(plan.ammoId)) {
-        plan.ammoId = 'standard';
-        plan.ammo = AMMO.standard;
       }
       this.adoptEnemyPlan(plan);
       // The commander never spends more than a slice of a frame solving: if its
@@ -560,11 +586,7 @@ export class Game {
   resumeEnemyPlan() {
     if (this.state !== 'enemy_aiming' || !this.enemy.alive) return;
     const refined = this.ai.resumePlanning();
-    if (!refined) return;
-    if (!this.enemy.canUseAmmo(refined.ammoId)) {
-      refined.ammoId = 'standard';
-      refined.ammo = AMMO.standard;
-    }
+    if (!refined || !this.enemy.canUseAmmo(refined.ammoId)) return;
     this.adoptEnemyPlan(refined);
     if (refined.truncated) this.schedule(0, () => this.resumeEnemyPlan());
   }
@@ -577,8 +599,11 @@ export class Game {
     }
     const plan = this.enemyPlan;
     if (!plan) return;
-    let ammoId = plan.ammoId;
-    if (!this.enemy.canUseAmmo(ammoId)) ammoId = 'standard';
+    const { ammoId } = plan;
+    if (!this.enemy.canUseAmmo(ammoId)) {
+      this.switchTurn();
+      return;
+    }
     this.enemy.setAim(plan.elevation, plan.azimuth, true, minAimElevation(getAmmo(ammoId)));
     this.enemy.snapAim();
     const solution = this.computeSolution(this.enemy, ammoId, {
@@ -1112,8 +1137,7 @@ export class Game {
   }
 
   /**
-   * Keeps a usable shell selected: falls back to another slot of the hand and,
-   * once the hand is spent for good, asks the arsenal for a new one.
+   * Keeps a usable shell selected. Only duel can replace a spent hand.
    */
   ensureSelectedAmmo() {
     if (this.player.canUseAmmo(this.selectedAmmo)) return;
@@ -1126,10 +1150,15 @@ export class Game {
   }
 
   /** Replaces a spent hand with a fresh deal from the same stream. */
-  redealHand() {
-    const hand = this.createPlayerHand();
+  redealHand(tank = this.player) {
+    if (this.mode !== 'duel') return;
+    const hand = dealDuelHand(this.handRng);
+    tank.setHand(hand.ids, hand.inventory);
+    if (tank === this.enemy) {
+      this.enemyHand = hand.ids;
+      return;
+    }
     this.playerHand = hand.ids;
-    this.player.setHand(hand.ids, hand.inventory);
     this.selectedAmmo = this.playerHand.find((id) => this.player.canUseAmmo(id)) ?? this.playerHand[0];
     this.hud.setHand(this.playerHand, this.player.inventory);
     this.predictionDirty = true;
@@ -1388,6 +1417,7 @@ export class Game {
     const wasMoving = this.player.isMoving;
     this.player.update(dt, this.world.effects, this.elapsed);
     this.enemy.update(dt, this.world.effects, this.elapsed);
+    if (this.state === 'enemy_move' && !this.enemy.isMoving) this.beginEnemySolution();
     const tunnelTank = this.player.inTunnel ? this.player : this.enemy.inTunnel ? this.enemy : null;
     this.world.terrain.setCutaway?.(Boolean(tunnelTank));
     this.world.cameraRig.setTunnelFocus?.(tunnelTank);

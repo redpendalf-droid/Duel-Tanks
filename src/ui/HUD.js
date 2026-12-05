@@ -16,16 +16,13 @@ const ICONS = {
   shield: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7 3v6c0 4.3-2.8 7.4-7 9-4.2-1.6-7-4.7-7-9V6l7-3Z"/><path d="m8.8 12 2.1 2.1 4.4-4.4"/></svg>`,
 };
 
-function slotLabel(index) {
-  return String(index + 1).padStart(2, '0');
-}
-
 function ammoCard(ammo, index, inventory) {
   const rounds = inventory?.[ammo.id] ?? ammo.uses;
   const count = rounds === Infinity ? '∞' : rounds;
+  const slot = index < 10 ? String((index + 1) % 10) : '';
   return `
-    <button class="ammo-card" type="button" data-ammo="${ammo.id}" style="--ammo-accent:${ammo.uiColor}; --ammo-order:${index}" aria-pressed="false">
-      <span class="ammo-card__index">${slotLabel(index)}</span>
+    <button class="ammo-card" type="button" data-ammo="${ammo.id}" data-slot="${slot}" ${slot ? `aria-keyshortcuts="${slot}"` : ''} style="--ammo-accent:${ammo.uiColor}" aria-pressed="false">
+      ${slot ? `<kbd class="ammo-card__index">${slot}</kbd>` : ''}
       <span class="ammo-card__code">${ammo.code}</span>
       <span class="ammo-card__name">${ammo.name}</span>
       <span class="ammo-card__count" data-count>${count}</span>
@@ -60,13 +57,11 @@ function ammoTrait(ammo) {
 }
 
 function arsenalRow(ammo) {
-  const rounds = ammo.uses === Infinity ? '∞' : ammo.uses;
   return `
     <div class="help-weapons__row" style="--ammo-accent:${ammo.uiColor}">
       <span class="help-weapons__code">${ammo.code}</span>
       <b class="help-weapons__name">${ammo.name}</b>
       <span class="help-weapons__trait">${ammoTrait(ammo)}</span>
-      <span class="help-weapons__rounds">${rounds}</span>
       <span class="help-weapons__damage">${ammo.stats.damage}</span>
     </div>`;
 }
@@ -80,18 +75,58 @@ function modeRow(mode) {
     </div>`;
 }
 
-function shopCard(ammo, index, inventory) {
-  const rounds = inventory?.[ammo.id] ?? ammo.uses;
+const SHOP_COUNTERPLAY = Object.freeze({
+  standard: 'Держите гребень между танками, чтобы ослабить близкий разрыв.',
+  heavy: 'Держитесь дальше от точки падения: у тяжёлого снаряда широкий взрыв.',
+  threeshot: 'Укройтесь от крайних разрывов. Три снаряда разнесены по дальности.',
+  fiveshot: 'Держите укрытие между корпусом и зоной широкого веера.',
+  tommygun: 'Спрячьте корпус за гребнем, чтобы он перехватил узкую очередь.',
+  scattershot: 'Не прижимайтесь к обратной стороне гребня: заряды перелетают через него.',
+  firecracker: 'Используйте вал, чтобы отсечь заряды, разлетающиеся вдоль грунта.',
+  cluster: 'Смените позицию до залпа. Низкий гребень не перехватит все падающие заряды.',
+  jackhammer: 'Сместитесь от ожидаемой точки удара: все пять разрывов приходятся туда же.',
+  ricochet: 'Не рассчитывайте на один низкий гребень: скипер может перескочить его.',
+  cruiser: 'Встаньте за крутым перепадом рельефа: пологий подъём крейсер преодолевает.',
+  roller: 'Поднимитесь со дна низины, чтобы каток ушёл вниз мимо вас.',
+  digger: 'Если соперник укрылся в норе, вскройте её крышу землероем или горным срезом.',
+  groundhog: 'Укройтесь за толстым массивом грунта или уйдите с линии выхода снаряда.',
+  worm: 'Сместитесь от точки, где снаряд может выйти на поверхность по дуге.',
+  homingworm: 'Смените позицию до выстрела, чтобы уйти из полосы подземного поиска.',
+  dirtmover: 'Не полагайтесь на единственный узкий вал. Сместитесь с линии среза.',
+  piledriver: 'Выйдите из ямы прыжком, если её стенки слишком круты для шага.',
+  dirtslinger: 'Выбирайтесь через проход между валами. При засыпании раскопайтесь.',
+  builder: 'При засыпании нажмите «Раскопаться» или уберите насыпь землеройным снарядом.',
+  seeker: 'Держите высокий гребень между собой и ракетой: склон может перехватить её при довороте.',
+  homingmissile: 'Смените позицию до выстрела: боковая стена не закрывает вертикальное падение.',
+  zapper: 'Займите позицию за сплошной стеной или склоном, чтобы перекрыть луч.',
+  sniperrifle: 'Закройте корпус рельефом или смените позицию. Промах рядом очков не приносит.',
+  cannonball: 'Уйдите с пути отскока и качения. Ядру нужно столкнуться с корпусом.',
+  tracer: 'Смените позицию после пристрелки, чтобы поправка потеряла точность.',
+  laser: 'Перекройте прямую линию от ствола до корпуса сплошным рельефом.',
+  shrapnel: 'Уйдите из области рассеивания: осколки могут упасть за гребнем.',
+  napalm: 'Держитесь вне выемок, куда стекает огонь. Покиньте зону при первой возможности.',
+  hailstorm: 'Держитесь выше низин, куда могут отскочить ледяные гранулы.',
+  chainreaction: 'Держитесь дальше от точки падения: последующие взрывы накроют область вокруг неё.',
+  pineapple: 'Спрячьтесь за препятствием, которое вызовет ранний разлёт вдали от корпуса.',
+  crazyivan: 'Отойдите от места раскрытия: направления вторичных зарядов непредсказуемы.',
+  spider: 'Укройтесь от точки раскрытия, чтобы рельеф принял направленный веер.',
+  magicwall: 'Перебросьте снаряд навесом или разрушьте стену горным срезом.',
+  mountainmover: 'После потери укрытия смените позицию, чтобы уйти с открытой линии огня.',
+  jumpjets: 'После прыжка соперника рассчитывайте новый залп по точке приземления.',
+});
+
+function shopCard(ammo) {
   return `
-    <article class="shop-card" style="--ammo-accent:${ammo.uiColor}" data-shop-ammo="${ammo.id}">
-      <header><span class="shop-card__slot">${slotLabel(index)}</span><span class="shop-card__code">${ammo.code}</span></header>
-      <b class="shop-card__name">${ammo.name}</b>
-      <p class="shop-card__description">${ammo.description}</p>
-      <footer>
-        <span class="shop-card__rounds">${rounds === Infinity ? '∞ ЗАРЯДОВ' : `ЗАРЯДОВ · ${rounds}`}</span>
-        <span class="shop-card__damage">УРОН ${ammo.stats.damage}</span>
-      </footer>
-    </article>`;
+    <button class="shop-card" type="button" data-shop-ammo="${ammo.id}" data-owner="" style="--ammo-accent:${ammo.uiColor}"
+      aria-labelledby="shop-name-${ammo.id} shop-owner-${ammo.id}" aria-describedby="shop-description-${ammo.id} shop-counter-${ammo.id}">
+      <span class="shop-card__head">
+        <span class="shop-card__code">${ammo.code}</span>
+        <span class="shop-card__owner" id="shop-owner-${ammo.id}" data-shop-owner>СВОБОДНО</span>
+      </span>
+      <b class="shop-card__name" id="shop-name-${ammo.id}">${ammo.name}</b>
+      <span class="shop-card__description" id="shop-description-${ammo.id}">${ammo.description}</span>
+      <span class="shop-card__counter" id="shop-counter-${ammo.id}"><b>КОНТР-ИГРА</b> ${SHOP_COUNTERPLAY[ammo.id]}</span>
+    </button>`;
 }
 
 function healthBar(side) {
@@ -189,11 +224,16 @@ export class HUD {
           <ol class="combat-log__list" id="log-list"></ol>
         </div>
 
-        <section class="command-deck" id="command-deck">
+        <section class="command-deck" id="command-deck" tabindex="-1">
           <span class="command-deck__corner command-deck__corner--tl"></span>
           <span class="command-deck__corner command-deck__corner--br"></span>
           <div class="ammo-panel">
-            <div class="panel-heading"><span>БОЕКОМПЛЕКТ</span><small>ВЫБОР СНАРЯДА</small></div>
+            <div class="panel-heading"><span>БОЕКОМПЛЕКТ <small>1–0</small></span>
+              <div class="ammo-nav" role="group" aria-label="Прокрутка боекомплекта">
+                <button class="ammo-nav__button" type="button" data-ammo-scroll="-1" aria-controls="ammo-list" aria-label="Предыдущие боеприпасы">${ICONS.stepBack}</button>
+                <button class="ammo-nav__button" type="button" data-ammo-scroll="1" aria-controls="ammo-list" aria-label="Следующие боеприпасы">${ICONS.stepForward}</button>
+              </div>
+            </div>
             <div class="ammo-list" role="group" aria-label="Выбор боеприпаса" id="ammo-list"></div>
             <div class="move-panel" id="move-panel" data-active="false">
               <div class="move-panel__head">
@@ -206,6 +246,7 @@ export class HUD {
                 </button>
                 <div class="move-panel__gauge">
                   <b id="move-steps">0</b><span id="move-total">/ 0</span>
+                  <span id="move-scope"></span>
                 </div>
                 <button class="move-step" type="button" data-move="1" aria-label="Шаг вперёд" title="Шаг вперёд (→)">
                   ${ICONS.stepForward}
@@ -293,7 +334,7 @@ export class HUD {
             <div class="start-screen__eyebrow"><span>07</span> АРТИЛЛЕРИЙСКИЙ ПРОТОКОЛ <i></i> 2.5D</div>
             <h1 class="start-screen__title">ТАНКОВАЯ<br /><em>ДУЭЛЬ</em></h1>
             <p class="start-screen__lead">Два экипажа. Один сектор. Точный расчёт траектории решает исход боя.</p>
-            <p class="start-screen__copy">Управляйте углом, мощностью и азимутом орудия. Учитывайте рельеф и выбирайте боеприпас: бронебойный, фугасный или кассетный. Каждое попадание меняет ландшафт.</p>
+            <p class="start-screen__copy">Управляйте углом, мощностью и азимутом орудия. Выбирайте оружие с учётом рельефа: он прикрывает танк и меняется от попаданий.</p>
             <div class="mode-switch" role="group" aria-label="Режим боя">
               <span class="mode-switch__label">ПРОТОКОЛ БОЯ</span>
               <div class="mode-switch__row">
@@ -316,7 +357,7 @@ export class HUD {
             <div class="start-screen__specs">
               <div><span>РЕЖИМ</span><b id="mode-spec">БРОНЯ РЕШАЕТ</b></div>
               <div><span>ПРОТИВНИК</span><b id="mode-opponent">ТАКТИЧЕСКИЙ ИИ</b></div>
-              <div><span>СНАРЯДОВ</span><b id="mode-ammo">∞ / 3 / 2</b></div>
+              <div><span>БОЕКОМПЛЕКТ</span><b id="mode-ammo">ДРАФТ 10 ИЗ 20</b></div>
             </div>
           </div>
 
@@ -391,24 +432,21 @@ export class HUD {
         </div>
       </section>
 
-      <section class="shop-screen" id="shop-screen" aria-hidden="true">
+      <section class="shop-screen" id="shop-screen" role="dialog" aria-modal="true" aria-labelledby="shop-title" aria-describedby="shop-sub" aria-hidden="true" inert>
         <div class="shop-screen__backdrop"></div>
         <div class="shop-screen__panel">
-          <span class="shop-screen__eyebrow">АРСЕНАЛ · РАЗДАЧА ОРУЖИЯ</span>
-          <h2 class="shop-screen__title">ВАША РУКА</h2>
-          <p class="shop-screen__sub" id="shop-sub">Четыре оружия на один бой. Конечные заряды тратятся, и опустевшую руку арсенал заменяет новой.</p>
-          <div class="shop-screen__hands">
-            <div class="shop-hand shop-hand--player">
-              <div class="shop-hand__head"><span id="shop-player-title">ВАШ ЭКИПАЖ</span><b id="shop-player-seed">СИД 0000</b></div>
-              <div class="shop-hand__list" id="shop-player-list"></div>
-            </div>
-            <div class="shop-hand shop-hand--enemy">
-              <div class="shop-hand__head"><span id="shop-enemy-title">ЭКИПАЖ ЦЕРБЕРА</span><b>РАЗВЕДКА</b></div>
-              <div class="shop-hand__list" id="shop-enemy-list"></div>
-            </div>
+          <div class="shop-screen__intro">
+            <span class="shop-screen__eyebrow" id="shop-seed"></span>
+            <h2 class="shop-screen__title" id="shop-title" tabindex="-1">ВЫБОР ОРУЖИЯ</h2>
+            <p class="shop-screen__sub" id="shop-sub">Выберите оружие из общего списка. После каждого вашего выбора соперник забирает одну карточку. Каждое оружие даёт один выстрел на матч.</p>
           </div>
+          <div class="shop-screen__counts" role="status">
+            <span>ВЫ <b id="shop-player-count">0</b></span>
+            <span>СОПЕРНИК <b id="shop-enemy-count">0</b></span>
+          </div>
+          <div class="shop-screen__candidates" id="shop-candidates" role="group" aria-label="Доступное оружие"></div>
           <div class="shop-screen__actions">
-            <button class="start-button" type="button" id="shop-accept">
+            <button class="start-button" type="button" id="shop-accept" disabled>
               <span class="start-button__icon">${ICONS.shield}</span>
               <span><b>ПРИНЯТЬ РУКУ</b><small>И НАЧАТЬ БОЙ</small></span>
               <span class="start-button__key">ENTER</span>
@@ -426,7 +464,7 @@ export class HUD {
             <div><kbd>W</kbd><kbd>S</kbd><span>Угол возвышения</span></div>
             <div><kbd>Q</kbd><kbd>E</kbd><span>Мощность выстрела</span></div>
             <div><kbd>A</kbd><kbd>D</kbd><span>Азимут / горизонт</span></div>
-            <div><kbd>1</kbd>…<kbd>4</kbd><span>Слот руки оружия</span></div>
+            <div><kbd>1</kbd>…<kbd>0</kbd><span>Первые десять слотов оружия</span></div>
             <div><kbd>←</kbd><kbd>→</kbd><span>Манёвр: шаг назад / вперёд</span></div>
             <div><kbd>ПРОБЕЛ</kbd><span>К прицелу, затем залп</span></div>
             <div><kbd>ESC</kbd><span>Закрыть окно</span></div>
@@ -435,16 +473,16 @@ export class HUD {
           <div class="help-modes">${MODE_ORDER.map((id) => modeRow(MODES[id])).join('')}</div>
           <h3 class="help-section">АРСЕНАЛ</h3>
           <div class="help-weapons">
-            <div class="help-weapons__head"><span>КОД</span><span>ОРУЖИЕ</span><span>ОСОБЕННОСТЬ</span><span>ЗАРЯД</span><span>УРОН</span></div>
+            <div class="help-weapons__head"><span>КОД</span><span>ОРУЖИЕ</span><span>ОСОБЕННОСТЬ</span><span>УРОН</span></div>
             ${AMMO_ORDER.map((id) => arsenalRow(getAmmo(id))).join('')}
           </div>
           <div class="help-notes">
             <p><b>БАЛЛИСТИКА.</b> Снаряд летит по физической дуге. Чем выше мощность, тем дальше залп. Высокие углы позволяют перебросить снаряд через хребет.</p>
-            <p><b>БОЕПРИПАСЫ.</b> Перед боем арсенал выдаёт руку из четырёх оружий: обычный снаряд бесконечен, остальное конечно. Тяжёлый фугас даёт большую воронку, кассетный раскрывается в апогее.</p>
+            <p><b>БОЕПРИПАСЫ.</b> В классике экипажи по очереди берут по 10 оружий из общего списка, каждое на один выстрел. В дуэли арсенал выдаёт 4–6 оружий по 5–8 зарядов. На полигоне доступны все оружия с бесконечными зарядами.</p>
             <p><b>РЕЛЬЕФ.</b> Воронки меняют ландшафт и влияют на последующие выстрелы. Наведите курсор на дугу прогноза, чтобы оценить решение.</p>
             <p><b>ОСОБЫЕ СНАРЯДЫ.</b> Рикошет отскакивает от склонов трижды, каток катится по грунту, крот вгрызается в землю и взрывается под поверхностью, вал насыпает укрытие, охотник доворачивает на цель, шрапнель раскрывается дважды, напалм оставляет горящую зону на несколько ходов, прыжок толкает свой экипаж по направлению выстрела.</p>
             <p><b>ЗОНЫ.</b> Огонь напалма горит несколько ходов и обжигает любой танк в радиусе в начале его хода; список активных зон — в индикаторе «ГОРЯЩИЕ ЗОНЫ». Насыпанный вал работает как укрытие: он гасит настильные выстрелы, но его можно срыть воронкой.</p>
-            <p><b>МАНЁВР.</b> Ход начинается с манёвра: у экипажа есть несколько шагов, чтобы сменить позицию. Крутой подъём, обрыв или воронка шаг отменяют, а стрельба открывается только после остановки — сначала «К ПРИЦЕЛУ», затем залп.</p>
+            <p><b>МАНЁВР.</b> В классике есть четыре шага на матч, в дуэли — четыре на ход, а на полигоне лимита нет. Крутой подъём, обрыв или воронка могут помешать шагу. Чтобы стрелять, сначала нажмите «К ПРИЦЕЛУ».</p>
           </div>
           <footer><span>СОВЕТ: ПРЯМОЕ ПОПАДАНИЕ НАНОСИТ ПОВЫШЕННЫЙ УРОН</span><button type="button" class="ghost-button" data-close-help>ПОНЯТНО</button></footer>
         </div>
@@ -486,6 +524,23 @@ export class HUD {
   bind() {
     this.q('#start-button').addEventListener('click', () => this.actions.start());
     this.q('#shop-accept').addEventListener('click', () => this.acceptShop());
+    this.q('#shop-candidates').addEventListener('click', (event) => {
+      const card = event.target.closest('[data-shop-ammo]');
+      if (this.shopVisible && card?.getAttribute('aria-disabled') === 'false') {
+        this.actions.pickShop(card.dataset.shopAmmo);
+      }
+    });
+    const ammoList = this.q('#ammo-list');
+    this.root.querySelectorAll('[data-ammo-scroll]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        ammoList.scrollBy({ left: Number(button.dataset.ammoScroll) * ammoList.clientWidth });
+      });
+    });
+    ammoList.addEventListener('scroll', () => this.syncAmmoScroll());
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => this.syncAmmoScroll()).observe(ammoList);
+    }
     this.q('#fire-button').addEventListener('click', () => this.actions.fire());
     this.q('#result-restart').addEventListener('click', () => this.actions.restart());
     this.q('#result-dismiss').addEventListener('click', () => this.hideResult(true));
@@ -536,12 +591,14 @@ export class HUD {
         this.closeHelp();
         return;
       }
-      // The shop swallows Esc and Enter: the hand has to be accepted, or the
-      // battle would sit behind an invisible overlay forever.
-      if ((event.key === 'Escape' || event.key === 'Enter') && this.shopVisible) {
-        event.preventDefault();
+      if (this.shopVisible) {
+        // Preserve native Enter/Space on draft cards and the accept button.
+        // The same keydown must never reach the battle keyboard handler.
         event.stopImmediatePropagation();
-        this.acceptShop();
+        if (event.key === 'Escape' || event.repeat && (event.key === 'Enter' || event.code === 'Space')) {
+          event.preventDefault();
+        }
+        if (event.key === 'Tab') this.wrapShopFocus(event);
         return;
       }
       // Enter belongs to the start button while the menu is up; any other
@@ -591,6 +648,7 @@ export class HUD {
     this.startVisible = false;
     this.startScreen.classList.add('is-leaving');
     this.hud.classList.add('is-active');
+    this.releaseOverlayFocus(this.startScreen);
     window.setTimeout(() => this.startScreen.classList.add('is-hidden'), 700);
   }
 
@@ -622,44 +680,105 @@ export class HUD {
    */
   setHand(ids = [], inventory = {}) {
     this.hand = [...ids];
-    this.q('#ammo-list').innerHTML = this.hand
-      .map((id, index) => ammoCard(getAmmo(id), index, inventory))
-      .join('');
+    const list = this.q('#ammo-list');
+    list.innerHTML = this.hand.map((id, index) => ammoCard(getAmmo(id), index, inventory)).join('');
+    list.scrollLeft = 0;
     this.bindAmmoCards();
-    if (this.currentAmmo) this.setAmmo(inventory, this.currentAmmo);
+    if (this.currentAmmo) {
+      this.setAmmo(inventory, this.currentAmmo);
+      this.revealAmmo(this.q('.ammo-card.is-selected', list));
+    }
+    this.syncAmmoScroll();
   }
 
-  /** Weapon Shop: both hands, the protocol in play and the seed of the deal. */
-  showShop({ seed = 0, player = null, enemy = null, mode = null } = {}) {
-    const fill = (hand, titleId, listId) => {
-      if (!hand) return;
-      this.q(titleId).textContent = hand.title;
-      this.q(listId).innerHTML = hand.ids
-        .map((id, index) => shopCard(getAmmo(id), index, hand.inventory))
-        .join('');
-    };
-    fill(player, '#shop-player-title', '#shop-player-list');
-    fill(enemy, '#shop-enemy-title', '#shop-enemy-list');
-    this.q('#shop-player-seed').textContent = `СИД ${String(seed).padStart(4, '0')}`;
-    const spec = mode?.title ? `${mode.title} · ${mode.tagline}. ` : '';
-    this.q('#shop-sub').textContent =
-      `${spec}Четыре оружия на бой: конечные заряды тратятся, и опустевшую руку арсенал заменяет новой.`;
+  syncAmmoScroll() {
+    const list = this.q('#ammo-list');
+    const max = list.scrollWidth - list.clientWidth;
+    this.q('[data-ammo-scroll="-1"]').setAttribute('aria-disabled', String(list.scrollLeft <= 0));
+    this.q('[data-ammo-scroll="1"]').setAttribute('aria-disabled', String(list.scrollLeft >= max - 1));
+  }
+
+  revealAmmo(card) {
+    if (!card) return;
+    const list = this.q('#ammo-list');
+    const track = list.getBoundingClientRect();
+    const item = card.getBoundingClientRect();
+    if (item.left < track.left) list.scrollLeft -= track.left - item.left;
+    if (item.right > track.right) list.scrollLeft += item.right - track.right;
+  }
+
+  showShop({ seed, draft }) {
+    const candidates = this.q('#shop-candidates');
+    candidates.innerHTML = draft.candidates.map((id) => shopCard(getAmmo(id))).join('');
+    candidates.scrollTop = 0;
+    this.q('#shop-seed').textContent = `АРСЕНАЛ · СИД ${seed}`;
     this.shopVisible = true;
+    this.shopScreen.inert = false;
     this.shopScreen.classList.add('is-visible');
     this.shopScreen.setAttribute('aria-hidden', 'false');
-    this.q('#shop-accept').focus();
+    this.updateShopDraft(draft);
+    this.q('#shop-title').focus();
+    this.hud.inert = true;
+    this.startScreen.inert = true;
+  }
+
+  updateShopDraft({ player, enemy, picksPerSide }) {
+    const cards = [...this.shopScreen.querySelectorAll('[data-shop-ammo]')];
+    const focusIndex = cards.indexOf(document.activeElement);
+    const accept = this.q('#shop-accept');
+    const complete = player.length >= picksPerSide && enemy.length >= picksPerSide;
+    const owners = new Map([
+      ...player.map((id) => [id, 'player']),
+      ...enemy.map((id) => [id, 'enemy']),
+    ]);
+    const ownerLabels = { player: 'ВЫ', enemy: 'СОПЕРНИК' };
+
+    this.q('#shop-player-count').textContent = `${player.length} / ${picksPerSide}`;
+    this.q('#shop-enemy-count').textContent = `${enemy.length} / ${picksPerSide}`;
+    const selectable = player.length < picksPerSide;
+    cards.forEach((card) => {
+      const owner = owners.get(card.dataset.shopAmmo) ?? '';
+      const available = selectable && !owner;
+      card.dataset.owner = owner;
+      card.setAttribute('aria-disabled', String(!available));
+      card.tabIndex = available ? 0 : -1;
+      this.q('[data-shop-owner]', card).textContent = ownerLabels[owner] ?? 'СВОБОДНО';
+    });
+    accept.disabled = !complete;
+
+    if (complete) {
+      accept.focus();
+    } else if (focusIndex >= 0 && cards[focusIndex].tabIndex < 0) {
+      const next = cards.slice(focusIndex + 1).find((card) => card.tabIndex === 0)
+        ?? cards.find((card) => card.tabIndex === 0);
+      (next ?? this.q('#shop-title')).focus();
+    }
+  }
+
+  wrapShopFocus(event) {
+    const focusable = [...this.shopScreen.querySelectorAll('button:not(:disabled):not([tabindex="-1"])')];
+    const active = document.activeElement;
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    const wrap = event.shiftKey ? active === first : active === last;
+    if (!wrap && focusable.includes(active)) return;
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
   }
 
   hideShop() {
+    if (!this.shopVisible) return;
     this.shopVisible = false;
+    this.hud.inert = false;
+    this.startScreen.inert = false;
+    this.q('#command-deck').focus({ preventScroll: true });
+    this.shopScreen.inert = true;
     this.shopScreen.classList.remove('is-visible');
     this.shopScreen.setAttribute('aria-hidden', 'true');
   }
 
-  /** Accepting the hand is the only way out of the shop. */
   acceptShop() {
-    this.hideShop();
-    this.actions.acceptShop();
+    if (this.shopVisible && !this.q('#shop-accept').disabled) this.actions.acceptShop();
   }
 
   /**
@@ -673,7 +792,7 @@ export class HUD {
     this.q('#mode-value').textContent = short ?? title ?? '';
     this.q('#mode-spec').textContent = rule ?? '';
     this.q('#mode-opponent').textContent = training ? 'МИШЕНЬ' : 'ТАКТИЧЕСКИЙ ИИ';
-    this.q('#mode-ammo').textContent = training ? 'ВСЕ · ∞' : '∞ / 3 / 2';
+    this.q('#mode-ammo').textContent = training ? 'ВСЕ · ∞' : id === 'classic' ? 'ДРАФТ 10 ИЗ 20' : '4–6 ВИДОВ · 5–8 ЗАРЯДОВ';
     this.root.querySelectorAll('[data-mode]').forEach((button) => {
       const active = button.dataset.mode === id;
       button.classList.toggle('is-active', active);
@@ -727,6 +846,7 @@ export class HUD {
       player_move: ['ВАШ ХОД', 'МАНЕВР · РАСХОДУЙТЕ ШАГИ'],
       player_aim: ['ВАШ ХОД', 'РЕШЕНИЕ ГОТОВО · ВЫБЕРИТЕ ОГОНЬ'],
       player_firing: ['СНАРЯД В ПОЛЁТЕ', 'СОПРОВОЖДЕНИЕ · НАБЛЮДЕНИЕ'],
+      enemy_move: ['ХОД ПРОТИВНИКА', 'МАНЕВР · СМЕНА ПОЗИЦИИ'],
       enemy_thinking: ['ХОД ПРОТИВНИКА', 'ЦЕЛЬ ЗАХВАЧЕНА · РАСЧЁТ ТРАЕКТОРИИ'],
       enemy_aiming: ['ХОД ПРОТИВНИКА', 'ОРУДИЕ НАВОДИТСЯ · УКРЫТИЕ'],
       enemy_firing: ['ОГОНЬ ПРОТИВНИКА', 'ВХОДЯЩИЙ СНАРЯД · ОПАСНОСТЬ'],
@@ -774,6 +894,7 @@ export class HUD {
   }
 
   setAmmo(inventory, selectedId) {
+    const changed = this.currentAmmo !== selectedId;
     this.currentAmmo = selectedId;
     this.root.querySelectorAll('[data-ammo]').forEach((button) => {
       const id = button.dataset.ammo;
@@ -787,6 +908,7 @@ export class HUD {
       button.setAttribute('aria-pressed', String(selected));
       const phase = this.hud.dataset.phase;
       button.disabled = (phase !== 'player_aim' && phase !== 'player_move') || count <= 0;
+      if (selected && changed) this.revealAmmo(button);
     });
     const ammo = getAmmo(selectedId);
     const minimum = minAimElevation(ammo);
@@ -809,15 +931,19 @@ export class HUD {
     isMoving = false,
     stepsLeft = 0,
     stepsTotal = 0,
+    scope = stepsTotal === Infinity ? 'unlimited' : this.mode === 'classic' ? 'match' : 'round',
     canStepBackward = false,
     canStepForward = false,
   } = {}) {
     const panel = this.q('#move-panel');
     panel.dataset.active = String(active);
     panel.classList.toggle('is-moving', isMoving);
-    const unlimited = stepsTotal === Infinity;
+    const unlimited = scope === 'unlimited' || stepsTotal === Infinity;
+    const scopeLabel = unlimited ? 'БЕЗ ЛИМИТА' : scope === 'match' ? 'НА МАТЧ' : 'НА ХОД';
+    panel.dataset.scope = scope;
     this.q('#move-steps').textContent = unlimited ? '∞' : String(Math.max(0, stepsLeft));
     this.q('#move-total').textContent = unlimited ? '' : `/ ${stepsTotal}`;
+    this.q('#move-scope').textContent = scopeLabel;
 
     const blocked = !active || isMoving;
     this.q('[data-move="-1"]').disabled = blocked || !canStepBackward;
@@ -1139,7 +1265,13 @@ export class HUD {
     this.hideBanner();
   }
 
+  releaseOverlayFocus(overlay) {
+    const focused = document.activeElement;
+    if (focused && overlay.contains(focused)) focused.blur();
+  }
+
   hideResult(keepViewing = false) {
+    this.releaseOverlayFocus(this.resultScreen);
     this.resultScreen.classList.remove('is-visible');
     this.resultScreen.setAttribute('aria-hidden', 'true');
     if (keepViewing) this.hud.classList.add('is-free-view');

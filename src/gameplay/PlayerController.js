@@ -14,7 +14,7 @@ export class PlayerController {
     this.enabled = true;
 
     this.onKeyDown = (event) => {
-      if (this.isTyping?.(event)) return;
+      if (event.defaultPrevented || this.isTyping?.(event) || !this.isEnabled?.()) return;
       const code = event.code;
       // Let a focused button keep its native Enter/Space activation. Otherwise
       // restarting with Enter starts the battle and immediately fires the first
@@ -27,16 +27,15 @@ export class PlayerController {
       }
       if (event.repeat) return;
       this.held.add(code);
-      if (!this.isEnabled?.()) return;
       if (code === 'ArrowLeft' || code === 'ArrowRight') {
         // Manoeuvre steps are the only arrow-key action; they are refused
         // outside the movement phase and while a step is still animating.
         if (this.canMove?.()) this.actions.moveStep(code === 'ArrowRight' ? 1 : -1);
       } else if (code === 'Space' || code === 'Enter') {
         this.actions.fire();
-      } else if (/^Digit[1-9]$/.test(code)) {
-        // Slots follow the dealt hand, so the mapping lives in Game.
-        this.actions.selectAmmoSlot(Number(code.slice(5)) - 1);
+      } else if (/^Digit[0-9]$/.test(code)) {
+        const digit = Number(code.slice(5));
+        this.actions.selectAmmoSlot(digit === 0 ? 9 : digit - 1);
       }
     };
 

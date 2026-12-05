@@ -52,15 +52,11 @@ describe('Terrain 2.0 board', () => {
     expect(terrain.volumeGroup.getObjectByName('TunnelInterior')).toBeTruthy();
     drive(tank, 1);
     drive(tank, 1);
-    drive(tank, 1);
-    drive(tank, 1);
     expect(tank.inTunnel).toBe(true);
     expect(tank.canFire).toBe(true);
     expect(terrain.lineOfSight(point(tank.x, 13), tank.getDamageCenter())).toBe(false);
     expect(fireSegment(terrain, point(tank.x, 13), tank.getDamageCenter(), [tank]).type).toBe('terrain');
     tank.beginTurnMove();
-    drive(tank, -1);
-    drive(tank, -1);
     drive(tank, -1);
     drive(tank, -1);
     expect(tank.inTunnel).toBe(false);

@@ -62,12 +62,12 @@ export const CAMERA = Object.freeze({
 });
 
 export const MOVE = Object.freeze({
-  /** Steps a tank may spend before it has to aim and fire. */
+  stepsPerMatch: 4,
   stepsPerRound: 4,
   /** Length of one step in world units along the tank's facing axis. */
-  stepDistance: 3.5,
+  stepDistance: 6,
   /** Seconds a single step animation takes (fire is locked until it ends). */
-  duration: 0.55,
+  duration: 0.5,
   /**
    * Walkability limits. Tuned against the generated heightfield: the spawn
    * platforms are flat (slope ≈ 0.04), the valley walls that must stop a tank
@@ -316,15 +316,16 @@ export const PREVIEW = Object.freeze({
   refreshInterval: 0.16,
 });
 
-/**
- * Weapon hand dealt before every battle, Pocket Tanks style: a small random
- * loadout instead of a fixed arsenal. Finite rounds are spent for good, so a
- * hand that runs dry is replaced by a fresh one.
- */
+export const SHOP = Object.freeze({
+  candidates: 20,
+  picksPerSide: MODES.classic.volleys,
+});
+
+export const DUEL_LOADOUT = Object.freeze({ size: 5, minRounds: 5, maxRounds: 8 });
+
 export const HAND = Object.freeze({
-  size: 4,
   /* Seed used while ?test=1 is set, so runs stay reproducible. */
-  testSeed: 0x5eed10,
+  testSeed: 0x5eed11,
 });
 
 export const DEFAULT_MODE = 'classic';

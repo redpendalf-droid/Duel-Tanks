@@ -1,6 +1,6 @@
 import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import { describe, expect, it } from 'vitest';
-import { BALLISTICS, HAND } from '../../src/core/GameConfig.js';
+import { BALLISTICS, DUEL_LOADOUT, HAND, SHOP } from '../../src/core/GameConfig.js';
 import { mulberry32 } from '../../src/core/MathUtils.js';
 import {
   AMMO,
@@ -8,9 +8,11 @@ import {
   AMMO_ORDER,
   HAND_POOL,
   createAmmoInventory,
-  dealHand,
+  createDraft,
+  dealDuelHand,
   getAmmo,
-  handHasRounds,
+  handWithRounds,
+  pickDraftRound,
   powerToSpeed,
 } from '../../src/gameplay/AmmoCatalog.js';
 
@@ -127,50 +129,42 @@ describe('ammo catalog', () => {
     );
   });
 });
-describe('weapon hand', () => {
-  it('deals the configured number of distinct slots from the pool', () => {
-    const hand = dealHand(mulberry32(HAND.testSeed));
-    expect(hand.ids.length).toBeGreaterThanOrEqual(2);
-    expect(hand.ids.length).toBeLessThanOrEqual(HAND.size + 1);
+describe('weapon loadouts', () => {
+  it('deals distinct duel weapons with finite reserves', () => {
+    const hand = dealDuelHand(mulberry32(HAND.testSeed));
+    expect(hand.ids).toHaveLength(DUEL_LOADOUT.size);
     expect(new Set(hand.ids).size).toBe(hand.ids.length);
+    expect(hand.ids).toContain('standard');
     for (const id of hand.ids) {
       expect(HAND_POOL).toContain(id);
-      expect(hand.inventory[id]).toBe(AMMO[id].uses);
+      expect(hand.inventory[id]).toBeGreaterThanOrEqual(DUEL_LOADOUT.minRounds);
+      expect(hand.inventory[id]).toBeLessThanOrEqual(DUEL_LOADOUT.maxRounds);
     }
-    // A crew must always keep one shell it cannot run out of.
-    expect(hand.ids.some((id) => hand.inventory[id] === Infinity)).toBe(true);
   });
 
-  it('is deterministic for a seeded stream and varies across seeds', () => {
-    const first = dealHand(mulberry32(1337));
-    const second = dealHand(mulberry32(1337));
-    expect(second.ids).toEqual(first.ids);
-    expect(second.inventory).toEqual(first.inventory);
-
-    const hands = new Set();
-    for (let seed = 0; seed < 24; seed += 1) hands.add(dealHand(mulberry32(seed)).ids.join(','));
-    expect(hands.size).toBeGreaterThan(1);
+  it('draws unique classic candidates deterministically and varies across seeds', () => {
+    const first = createDraft(mulberry32(1337));
+    expect(first.candidates).toHaveLength(SHOP.candidates);
+    expect(new Set(first.candidates).size).toBe(SHOP.candidates);
+    expect(createDraft(mulberry32(1337))).toEqual(first);
+    expect(createDraft(mulberry32(42)).candidates).not.toEqual(first.candidates);
   });
 
-  it('keeps drawing new hands from a single stream', () => {
-    const rng = mulberry32(HAND.testSeed);
-    const hands = [dealHand(rng), dealHand(rng), dealHand(rng)];
-    for (const hand of hands) expect(hand.ids.length).toBeGreaterThan(0);
-    expect(new Set(hands.map((hand) => hand.ids.join(','))).size).toBeGreaterThan(1);
-  });
-
-  it('never deals more slots than the pool can offer', () => {
-    const hand = dealHand(mulberry32(7), { size: 4, pool: ['heavy', 'cluster'] });
-    expect([...hand.ids].sort()).toEqual(['cluster', 'heavy', 'standard']);
-    expect(hand.inventory.standard).toBe(Infinity);
-  });
-
-  it('reports an empty hand so the arsenal can redeal', () => {
-    const hand = dealHand(mulberry32(HAND.testSeed));
-    const spent = Object.fromEntries(Object.keys(hand.inventory).map((id) => [id, 0]));
-    expect(handHasRounds(hand.inventory)).toBe(true);
-    expect(handHasRounds(spent)).toBe(false);
-    expect(handHasRounds({})).toBe(false);
-    expect(handHasRounds(undefined)).toBe(false);
+  it('alternates picks, assigning every candidate once and rejecting invalid picks', () => {
+    const draft = createDraft(mulberry32(HAND.testSeed));
+    expect(pickDraftRound(draft, 'invalid')).toBe(false);
+    for (let round = 0; round < SHOP.picksPerSide; round += 1) {
+      const id = draft.candidates.find((candidate) => !draft.player.includes(candidate) && !draft.enemy.includes(candidate));
+      expect(pickDraftRound(draft, id)).toBe(true);
+      expect(draft.player[round]).toBe(id);
+      expect(draft.player).toHaveLength(draft.enemy.length);
+      expect(pickDraftRound(draft, id)).toBe(false);
+      expect(pickDraftRound(draft, draft.enemy[round])).toBe(false);
+    }
+    expect(draft.player).toHaveLength(SHOP.picksPerSide);
+    expect(new Set([...draft.player, ...draft.enemy])).toEqual(new Set(draft.candidates));
+    const hand = handWithRounds(draft.player, 1);
+    expect(Object.keys(hand.inventory)).toEqual(draft.player);
+    expect(Object.values(hand.inventory)).toEqual(Array(SHOP.picksPerSide).fill(1));
   });
 });

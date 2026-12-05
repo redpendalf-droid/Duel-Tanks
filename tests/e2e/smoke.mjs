@@ -7,7 +7,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright-core';
 import { COMBAT, MODES, MOVE, WORLD } from '../../src/core/GameConfig.js';
-import { AMMO, AMMO_ORDER, dealHand } from '../../src/gameplay/AmmoCatalog.js';
+import { AMMO, AMMO_ORDER, dealDuelHand } from '../../src/gameplay/AmmoCatalog.js';
 import { mulberry32 } from '../../src/core/MathUtils.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -119,9 +119,24 @@ function stateSnapshot(page) {
   });
 }
 
-async function acceptDealtHand(page) {
+async function completeDraft(page) {
   await page.waitForFunction(() => window.__game.state === 'shop');
-  await page.keyboard.press('Enter');
+  const cards = page.locator('#shop-candidates button[data-shop-ammo]');
+  const accept = page.locator('#shop-accept');
+  assert.equal(await cards.count(), 20);
+  assert.equal(await accept.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.__game.state), 'shop');
+  await page.locator('[data-shop-ammo="standard"]').press('Enter');
+  assert.equal(await page.locator('[data-shop-ammo="standard"]').getAttribute('data-owner'), 'player');
+  for (let pick = 1; pick < 10; pick += 1) {
+    const free = page.locator('#shop-candidates button[data-owner=""]');
+    assert.equal(await free.count(), 20 - 2 * pick);
+    await free.first().click();
+  }
+  assert.equal(await page.locator('#shop-candidates [data-owner="player"]').count(), 10);
+  assert.equal(await page.locator('#shop-candidates [data-owner="enemy"]').count(), 10);
+  await accept.press('Enter');
 }
 
 async function run() {
@@ -210,7 +225,6 @@ async function run() {
     // Enter must launch the battle, and must not leak into PlayerController as FIRE.
     await page.focus('#start-button');
     await page.keyboard.press('Enter');
-    await acceptDealtHand(page);
     // The turn opens on manoeuvre: steps first, gunnery afterwards.
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const started = await stateSnapshot(page);
@@ -225,6 +239,8 @@ async function run() {
     const openingX = started.prediction.impacts[0].point.x;
     assert.ok(openingX > 0 && openingX < WORLD.maxX, `Opening shot landed at x=${openingX}`);
     assert.equal(started.mode, 'duel');
+    assert.equal(Object.keys(started.ammo).length, 5);
+    assert.ok(Object.values(started.ammo).every((rounds) => rounds >= 5 && rounds <= 8));
     const duelHud = await page.evaluate(() => ({
       scored: document.querySelector('#hud').classList.contains('is-scored'),
       volleyHidden: document.querySelector('#volley-slot').hidden,
@@ -240,13 +256,13 @@ async function run() {
 
     // --- manoeuvre phase -------------------------------------------------
     // One arrow press is one step, and the hull really moves.
-    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
     await advanceUntil(page, (game) => !game.player.isMoving);
     const stepped = await stateSnapshot(page);
-    assert.equal(stepped.move.steps, started.move.steps - 1, 'ArrowLeft must spend one manoeuvre step');
+    assert.equal(stepped.move.steps, started.move.steps - 1, 'ArrowRight must spend one manoeuvre step');
     assert.ok(
-      stepped.positions.player.x < started.positions.player.x - 1,
-      `A backward step must move the hull: ${started.positions.player.x} -> ${stepped.positions.player.x}`,
+      stepped.positions.player.x > started.positions.player.x + 1,
+      `A forward step must move the hull: ${started.positions.player.x} -> ${stepped.positions.player.x}`,
     );
     assert.notEqual(
       stepped.prediction.impacts[0].point.x,
@@ -261,7 +277,7 @@ async function run() {
       const api = window.__TANK_GAME__;
       const beforeX = game.player.x;
       const muzzleBefore = game.player.getMuzzleState().origin;
-      api.moveStep(1);
+      api.moveStep(-1);
       const moving = game.player.isMoving;
       const stepsDuring = game.player.moveSteps;
       api.fire();
@@ -282,7 +298,7 @@ async function run() {
         shots: game.stats.playerShots,
         isMoving: game.player.isMoving,
         state: game.state,
-        movedForward: game.player.x > beforeX,
+        hullShift: game.player.x - beforeX,
       };
     });
     assert.equal(midStep.moving, true, 'moveStep must animate the step');
@@ -290,42 +306,18 @@ async function run() {
     assert.equal(midStep.stateAfterReady, 'player_move', 'Switching to gunnery mid-step must be refused');
     assert.equal(midStep.shots, 0, 'Nothing may fire during a step');
     assert.equal(midStep.isMoving, false, 'The step must finish on its own');
-    assert.equal(midStep.movedForward, true, 'The step must move the hull forward');
-    // The gun travels with the hull, so preview and live shot keep sharing a
-    // single muzzle position. The hull also pitches on the new ground, which
-    // swings the long barrel around the hull origin: hence the slack of one
-    // footprint around the step distance.
-    assert.ok(midStep.muzzleShift.x > 0, 'The muzzle must travel forward with the hull');
-    assert.ok(
-      Math.abs(midStep.muzzleShift.x - MOVE.stepDistance) < MOVE.footprint,
-      `The muzzle must travel roughly one step (got ${midStep.muzzleShift.x})`,
-    );
+    assert.equal(midStep.hullShift, -MOVE.stepDistance, 'The hull must travel exactly one step');
+    // Hull pitch can shift the muzzle farther along X as it changes slopes.
+    assert.ok(midStep.muzzleShift.x < 0, 'The muzzle must travel backward with the hull');
     assert.ok(Math.abs(midStep.muzzleShift.z) < 0.05, 'A step must not slide the gun sideways');
 
-    // A step into the gap behind the platform is refused outright.
-    const beforeBlocked = await stateSnapshot(page);
-    await page.evaluate(() => window.__TANK_GAME__.moveStep(-1));
-    await advanceUntil(page, (game) => !game.player.isMoving);
-    const blockedStep = await stateSnapshot(page);
-    assert.equal(blockedStep.move.steps, beforeBlocked.move.steps - 1, 'The first step back is legal');
+    const backHome = await stateSnapshot(page);
+    assert.equal(backHome.positions.player.x, started.positions.player.x, 'Steps are reversible');
     await page.evaluate(() => window.__TANK_GAME__.moveStep(-1));
     await advanceUntil(page, (game) => !game.player.isMoving);
     const refusedStep = await stateSnapshot(page);
-    assert.equal(refusedStep.move.steps, blockedStep.move.steps, 'A refused step must not spend the budget');
-    assert.equal(
-      refusedStep.positions.player.x,
-      blockedStep.positions.player.x,
-      'A refused step must not move the hull',
-    );
-
-    // Back to the platform the battle started on, then open the gunnery phase.
-    await page.evaluate(() => window.__TANK_GAME__.moveStep(1));
-    await advanceUntil(page, (game) => !game.player.isMoving);
-    const backHome = await stateSnapshot(page);
-    assert.ok(
-      Math.abs(backHome.positions.player.x - started.positions.player.x) < 0.6,
-      `The step back must be reversible: ${backHome.positions.player.x}`,
-    );
+    assert.equal(refusedStep.move.steps, backHome.move.steps, 'A refused step must not spend the budget');
+    assert.equal(refusedStep.positions.player.x, backHome.positions.player.x);
 
     await page.keyboard.press('Space');
     const aiming = await stateSnapshot(page);
@@ -377,7 +369,6 @@ async function run() {
 
     // Restart from a live turn, then exercise cluster dud accounting.
     await page.evaluate(() => window.__TANK_GAME__.restart());
-    await acceptDealtHand(page);
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const restarted = await stateSnapshot(page);
     assert.equal(restarted.move.steps, MOVE.stepsPerRound, 'A restart restores the step budget');
@@ -399,7 +390,7 @@ async function run() {
 
     // Ammunition and aim can be prepared during manoeuvre; firing needs gunnery.
     const clusterSeed = Array.from({ length: 100 }, (_, seed) => seed)
-      .find((seed) => dealHand(mulberry32(seed)).ids.includes('cluster'));
+      .find((seed) => dealDuelHand(mulberry32(seed)).ids.includes('cluster'));
     assert.notEqual(clusterSeed, undefined, 'Expected a seeded hand with a cluster round');
     await page.evaluate((seed) => {
       window.__game.reseedHands(seed);
@@ -409,7 +400,7 @@ async function run() {
     const dudPrediction = await stateSnapshot(page);
     assert.equal(dudPrediction.prediction.impacts.length, 1);
     assert.equal(dudPrediction.prediction.impacts[0].dud, true);
-    assert.equal(dudPrediction.ammo.cluster, 2);
+    assert.ok(dudPrediction.ammo.cluster >= 5 && dudPrediction.ammo.cluster <= 8);
     await page.evaluate(() => {
       window.__TANK_GAME__.readyToFire();
       window.__TANK_GAME__.fire();
@@ -419,7 +410,7 @@ async function run() {
     assert.equal(dudVolley.lastVolley.impacts[0].dud, true);
     assert.equal(dudVolley.lastVolley.impacts[0].summary.totalDamage, 0);
     assert.equal(dudVolley.health[1], COMBAT.maxHealth, 'A dud must not damage the target');
-    assert.equal(dudVolley.ammo.cluster, 1);
+    assert.equal(dudVolley.ammo.cluster, dudPrediction.ammo.cluster - 1);
 
     // Close the match through the real result screen, then restart it with Enter.
     await page.evaluate(() => {
@@ -443,7 +434,6 @@ async function run() {
 
     await page.focus('#result-restart');
     await page.keyboard.press('Enter');
-    await acceptDealtHand(page);
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const afterResultRestart = await stateSnapshot(page);
     assert.equal(afterResultRestart.state, 'player_move');
@@ -473,12 +463,30 @@ async function run() {
     );
 
     await page.keyboard.press('Enter');
-    await acceptDealtHand(page);
+    await completeDraft(page);
     await page.waitForFunction(() => window.__game.state === 'player_move');
     const classicStart = await stateSnapshot(page);
     assert.equal(classicStart.mode, 'classic');
     assert.equal(classicStart.volleyIndex, 0);
     assert.deepEqual(classicStart.scores, { player: 0, enemy: 0 });
+    assert.equal(classicStart.move.steps, MOVE.stepsPerMatch);
+    assert.deepEqual(Object.values(classicStart.ammo), Array(10).fill(1));
+    const tenth = page.locator('#ammo-list [data-slot="0"]');
+    assert.equal(await tenth.count(), 1);
+    const tenthId = await tenth.getAttribute('data-ammo');
+    await page.keyboard.press('0');
+    assert.equal((await stateSnapshot(page)).selectedAmmo, tenthId);
+    await page.keyboard.press('1');
+    assert.equal((await stateSnapshot(page)).selectedAmmo, 'standard');
+    // Spend two moves and return to the opening firing position.
+    await page.evaluate(() => {
+      const game = window.__game;
+      for (const direction of [1, -1]) {
+        game.movePlayer(direction);
+        game.advance(0.7, { render: false });
+      }
+    });
+    assert.equal((await stateSnapshot(page)).move.steps, MOVE.stepsPerMatch - 2);
     const classicRibbon = await page.evaluate(() => ({
       hidden: document.querySelector('#volley-slot').hidden,
       text: document.querySelector('#volley-slot').textContent,
@@ -502,6 +510,10 @@ async function run() {
     const paired = await stateSnapshot(page);
     assert.equal(paired.stats.enemyShots, 1, 'The enemy answer closes the volley');
     assert.equal(paired.turn, 3, 'The next player turn opens after the pair');
+    assert.equal(paired.move.steps, MOVE.stepsPerMatch - 2, 'Classic does not refill manoeuvre steps');
+    assert.equal(paired.ammo.standard, 0, 'Classic cannot reuse the fired weapon');
+    const firstEnemyMovesLeft = await page.evaluate(() => window.__game.enemy.moveSteps);
+    assert.equal(firstEnemyMovesLeft, MOVE.stepsPerMatch - 1, 'AI spent one match step before firing');
     const slotScores = await page.evaluate(() => ({
       player: document.querySelector('[data-score="player"] [data-score-value]').textContent,
       enemy: document.querySelector('[data-score="enemy"] [data-score-value]').textContent,

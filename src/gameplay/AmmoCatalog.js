@@ -1,4 +1,4 @@
-import { HAND } from '../core/GameConfig.js';
+import { DUEL_LOADOUT, SHOP } from '../core/GameConfig.js';
 import { defineWeapon, payloadOf } from './WeaponSpec.js';
 
 // Shared presentation and damage fields for the light rounds in wave A.
@@ -759,38 +759,45 @@ export function createAmmoInventory(ids = AMMO_ORDER) {
   return inventory;
 }
 
-/**
- * Deals one hand from a shared RNG stream: Fisher-Yates shuffle, then take the
- * first `size` ids. Deterministic for a given rng, so a fixed seed always
- * produces the same loadout for both crews.
- *
- * @returns {{ids: string[], inventory: Record<string, number>}}
- */
-export function dealHand(rng, { size = HAND.size, pool = HAND_POOL, reserves = null } = {}) {
+function shuffledPool(rng, pool) {
   const bag = [...pool];
   for (let i = bag.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1));
     [bag[i], bag[j]] = [bag[j], bag[i]];
   }
-  const ids = [];
-  const inventory = {};
-  for (const id of bag) {
-    if (ids.length >= size) break;
-    if (id in inventory) continue;
-    ids.push(id);
-    inventory[id] = reserves?.[id] ?? getAmmo(id).uses;
-  }
-  // A hand that is already spent cannot fight: keep one unlimited shell.
-  if (!ids.some((id) => inventory[id] === Infinity)) {
-    ids.unshift('standard');
-    inventory.standard = Infinity;
-  }
+  return bag;
+}
+
+export function handWithRounds(ids, rounds) {
+  return { ids: [...ids], inventory: Object.fromEntries(ids.map((id) => [id, rounds])) };
+}
+
+export function dealDuelHand(rng) {
+  const { size, minRounds, maxRounds } = DUEL_LOADOUT;
+  const ids = ['standard', ...shuffledPool(rng, HAND_POOL.filter((id) => id !== 'standard')).slice(0, size - 1)];
+  const inventory = Object.fromEntries(ids.map((id) => [id, minRounds + Math.floor(rng() * (maxRounds - minRounds + 1))]));
   return { ids, inventory };
 }
 
-/** True while the hand still holds at least one usable round. */
-export function handHasRounds(inventory) {
-  return Object.values(inventory ?? {}).some((count) => count > 0);
+export function createDraft(rng) {
+  // Legacy cluster and shrapnel remain playable in duel and practice. The
+  // Classic shop draws from the 35 weapons in the planned Pocket Tanks set.
+  const pool = HAND_POOL.filter((id) => id !== 'cluster' && id !== 'shrapnel');
+  return { candidates: shuffledPool(rng, pool).slice(0, SHOP.candidates), player: [], enemy: [], picksPerSide: SHOP.picksPerSide };
+}
+
+/** Complete one round of the draft, with the player taking the first pick. */
+export function pickDraftRound(draft, id) {
+  if (!draft || draft.player.length >= draft.picksPerSide) return false;
+  const claimed = new Set([...draft.player, ...draft.enemy]);
+  if (!draft.candidates.includes(id) || claimed.has(id)) return false;
+  const available = draft.candidates.filter((candidate) => candidate !== id && !claimed.has(candidate));
+  // Prefer rounds that score, breaking ties by seeded shop order.
+  const opponentPick = available.find((candidate) => AMMO[candidate].stats.damage > 0) ?? available[0];
+  if (!opponentPick) return false;
+  draft.player.push(id);
+  draft.enemy.push(opponentPick);
+  return true;
 }
 
 export function powerToSpeed(power, ammo, config) {
