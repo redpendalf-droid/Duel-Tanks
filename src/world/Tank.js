@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { BALLISTICS, COMBAT, WORLD } from '../core/GameConfig.js';
-import { clamp, damp } from '../core/MathUtils.js';
+import { BALLISTICS, COMBAT, MOVE, WORLD } from '../core/GameConfig.js';
+import { clamp, damp, lerp, smoothstep } from '../core/MathUtils.js';
 import { createAmmoInventory } from '../gameplay/AmmoCatalog.js';
+import { canStep, canStepTo, stepOptions, stepTarget } from '../gameplay/Movement.js';
 import { buildTankModel } from './TankModel.js';
 
 const DEG = Math.PI / 180;
@@ -32,7 +33,6 @@ export class Tank {
     this.id = id;
     this.facingSign = facingSign;
     this.spawn = { x, z };
-    this.z = z;
     this.maxHealth = initialHealth;
     this.health = initialHealth;
     this.alive = true;
@@ -52,6 +52,18 @@ export class Tank {
     this.damageSmokeTimer = 0;
     this.engineSmokeTimer = 0;
     this.baseY = 0;
+    /** Remaining manoeuvre steps of the current turn. */
+    this.moveSteps = MOVE.stepsPerRound;
+    /** Step animation state; while true the tank may not act. */
+    this.isMoving = false;
+    this.moveT = 1;
+    this.moveFromX = x;
+    this.moveFromZ = z;
+    this.moveToX = x;
+    this.moveToZ = z;
+    /** Tanks this hull must keep its distance from. Filled in by Game. */
+    this.opponents = [];
+    this.trackDustTimer = 0;
     this.visual = buildTankModel(identity);
     this.model = this.visual.root;
     this.model.rotation.y = facingSign > 0 ? 0 : Math.PI;
@@ -61,7 +73,6 @@ export class Tank {
     this.selectionRing = this.createSelectionRing();
     this.model.add(this.selectionRing);
 
-    this.x = x;
     this.baseY = terrain.heightAt(x, z) + 0.1;
     this.model.position.set(x, this.baseY, z);
     this.setAim(BALLISTICS.initialElevation, 0, true);
@@ -99,8 +110,106 @@ export class Tank {
     return group;
   }
 
+  /** Live world position, always in sync with the animated model. */
+  get x() {
+    return this.model.position.x;
+  }
+
+  get z() {
+    return this.model.position.z;
+  }
+
+  /** @deprecated kept for older call sites; use `x`. */
   get xPosition() {
     return this.model.position.x;
+  }
+
+  /** Fresh manoeuvre budget at the start of a turn. */
+  beginTurnMove() {
+    this.moveSteps = MOVE.stepsPerRound;
+    this.isMoving = false;
+    this.moveT = 1;
+  }
+
+  canStepTo(x, z) {
+    return canStepTo({
+      terrain: this.terrain,
+      from: { x: this.x, z: this.z },
+      to: { x, z },
+      facingSign: this.facingSign,
+      opponents: this.opponents,
+    });
+  }
+
+  /** Can this hull take a step right now, in the given direction? */
+  canStep(direction) {
+    if (this.moveSteps <= 0) return false;
+    return canStep(this, direction);
+  }
+
+  stepOptions() {
+    if (this.moveSteps <= 0) return { backward: false, forward: false };
+    return stepOptions(this);
+  }
+
+  /**
+   * Starts one animated step. Returns the performed step (`{ from, to }`) or
+   * null when the tank cannot move that way. The caller keeps the turn locked
+   * until `isMoving` clears.
+   */
+  beginStep(direction) {
+    if (this.isMoving || !this.alive || this.moveSteps <= 0) return null;
+    const to = stepTarget({ x: this.x, z: this.z, direction, facingSign: this.facingSign });
+    if (!this.canStepTo(to.x, to.z)) return null;
+
+    this.moveSteps -= 1;
+    this.isMoving = true;
+    this.moveT = 0;
+    this.moveFromX = this.x;
+    this.moveFromZ = this.z;
+    this.moveToX = to.x;
+    this.moveToZ = to.z;
+    return { from: { x: this.moveFromX, z: this.moveFromZ }, to: { x: to.x, z: to.z } };
+  }
+
+  /**
+   * Advances the step animation. Returns true on the frame the step finishes so
+   * the caller can refresh the trajectory preview.
+   */
+  updateMove(dt) {
+    if (!this.isMoving) return false;
+    this.moveT = Math.min(1, this.moveT + dt / Math.max(1e-4, MOVE.duration));
+    const eased = smoothstep(0, 1, this.moveT);
+    this.model.position.x = lerp(this.moveFromX, this.moveToX, eased);
+    this.model.position.z = lerp(this.moveFromZ, this.moveToZ, eased);
+    if (this.moveT >= 1) {
+      this.model.position.x = this.moveToX;
+      this.model.position.z = this.moveToZ;
+      this.isMoving = false;
+      this.settle(0, true);
+      return true;
+    }
+    return false;
+  }
+
+  /** Dust kicked up by the tracks while the tank is driving. */
+  emitTrackDust(effects, dt) {
+    this.trackDustTimer += dt;
+    if (this.trackDustTimer < 0.07) return;
+    this.trackDustTimer = 0;
+    const side = this.moveToX >= this.moveFromX ? -1 : 1;
+    effects?.smoke({
+      position: new THREE.Vector3(
+        this.model.position.x + side * 2.1 * this.facingSign,
+        this.baseY + 0.35,
+        this.model.position.z + (Math.random() - 0.5) * 2.4,
+      ),
+      velocity: new THREE.Vector3(side * 0.8 * this.facingSign, 0.5, (Math.random() - 0.5) * 0.4),
+      size: 0.65 + Math.random() * 0.5,
+      life: 1.1,
+      opacity: 0.2,
+      color: 0x8b8264,
+    });
   }
 
   setActive(active) {
@@ -198,6 +307,7 @@ export class Tank {
     this.deathTime = 0;
     this.recoil = 0;
     this.inventory = createAmmoInventory();
+    this.beginTurnMove();
     this.model.position.x = this.spawn.x;
     this.model.position.z = this.spawn.z;
     this.model.rotation.set(0, this.facingSign > 0 ? 0 : Math.PI, 0);
@@ -241,6 +351,7 @@ export class Tank {
 
   update(dt, effects, elapsed) {
     this.idleTime += dt;
+    this.updateMove(dt);
     this.settle(dt);
     this.model.position.y = this.baseY;
 
@@ -279,6 +390,7 @@ export class Tank {
 
     if (effects) {
       this.emitEngineSmoke(effects, dt);
+      if (this.isMoving) this.emitTrackDust(effects, dt);
     }
 
     if (this.active) {

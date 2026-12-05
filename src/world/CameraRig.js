@@ -23,6 +23,9 @@ export class CameraRig {
     this.roll = 0;
     this.flightFocus = new THREE.Vector3();
     this.hasFlightFocus = false;
+    // Midpoint of the two hulls; the camera eases toward it so a tank that
+    // drives off its platform never leaves the frame.
+    this.followTargetX = 0;
     this.defeatFocus = new THREE.Vector3(0, 8, 0);
     this.distanceScale = 1;
     this.lookAt = new THREE.Vector3(0, CAMERA.targetHeight, 0);
@@ -61,6 +64,11 @@ export class CameraRig {
     this.mode = 'defeat';
   }
 
+  /** Asks the rig to keep this world x-coordinate comfortably in frame. */
+  setFollowTarget(x) {
+    this.followTargetX = Number.isFinite(x) ? x : 0;
+  }
+
   addShake(amount) {
     this.trauma = clamp(this.trauma + amount, 0, 1.15);
   }
@@ -96,9 +104,11 @@ export class CameraRig {
       _cameraBase.y = CAMERA.height - 1.4;
       fovTarget = CAMERA.fov - 5.5;
     } else {
-      _cameraBase.x += this.pointer.x * 1.5;
+      // Soft horizontal follow, clamped so the framing stays recognisable.
+      const followX = clamp(this.followTargetX, -CAMERA.followLimit, CAMERA.followLimit);
+      _cameraBase.x += this.pointer.x * 1.5 + followX;
       _cameraBase.y -= this.pointer.y * 0.9;
-      _targetBase.x += this.pointer.x * 0.7;
+      _targetBase.x += this.pointer.x * 0.7 + followX;
 
       if (this.hasFlightFocus) {
         const focusedX = clamp(this.flightFocus.x * 0.18, -15, 15);
@@ -114,7 +124,7 @@ export class CameraRig {
       }
     }
 
-    _cameraBase.x = clamp(_cameraBase.x, -22, 22);
+    _cameraBase.x = clamp(_cameraBase.x, -(22 + CAMERA.followLimit), 22 + CAMERA.followLimit);
     this.camera.position.x = damp(this.camera.position.x, _cameraBase.x, 2.8, dt);
     this.camera.position.y = damp(this.camera.position.y, _cameraBase.y, 2.6, dt);
     this.camera.position.z = damp(this.camera.position.z, _cameraBase.z, 2.4, dt);
@@ -143,6 +153,7 @@ export class CameraRig {
   }
 
   reset() {
+    this.followTargetX = 0;
     this.mode = 'gameplay';
     this.trauma = 0;
     this.roll = 0;

@@ -29,6 +29,8 @@ try {
     start: () => game.startBattle(),
     restart: () => game.restartBattle(),
     fire: () => game.firePlayer(),
+    moveStep: (direction) => game.movePlayer(direction),
+    readyToFire: () => game.finishMovePhase(),
     selectAmmo: (id) => game.selectAmmo(id),
     setControls: (values = {}) => {
       if (values.elevation !== undefined) game.setControl('elevation', values.elevation);

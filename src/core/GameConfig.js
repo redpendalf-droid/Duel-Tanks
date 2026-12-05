@@ -23,6 +23,36 @@ export const CAMERA = Object.freeze({
   targetHeight: 8.4,
   minFov: 36,
   maxFov: 50,
+  // The tanks live at x = ±40; a small horizontal follow keeps whichever one
+  // drives off its platform inside the frame.
+  followLimit: 14,
+});
+
+export const MOVE = Object.freeze({
+  /** Steps a tank may spend before it has to aim and fire. */
+  stepsPerRound: 4,
+  /** Length of one step in world units along the tank's facing axis. */
+  stepDistance: 3.5,
+  /** Seconds a single step animation takes (fire is locked until it ends). */
+  duration: 0.55,
+  /**
+   * Walkability limits. Tuned against the generated heightfield: the spawn
+   * platforms are flat (slope ≈ 0.04), the valley walls that must stop a tank
+   * are steeper than 1.0, and the descent from the platform sits at 0.4–0.75.
+   */
+  maxSlope: 0.85,
+  /** Steepest average gradient over one step the tank can climb. */
+  maxSlopePerStep: 0.7,
+  /** Vertical spread across the hull footprint that counts as a wall/ledge. */
+  maxRise: 2.4,
+  /** Depth of a pocket that counts as a dead end when both sides are steep. */
+  maxDrop: 1.1,
+  /** Half-length of the sampled hull footprint. */
+  footprint: 1.7,
+  /** Keep this much room between two hulls (they may never touch). */
+  minEnemyDistance: 12,
+  /** Margin kept inside the sector bounds so the hull never hangs off the edge. */
+  edgeMargin: 7,
 });
 
 export const BALLISTICS = Object.freeze({

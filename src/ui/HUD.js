@@ -8,6 +8,8 @@ const ICONS = {
   help: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.2c.2-1.4 1.2-2.2 2.6-2.2 1.5 0 2.5.9 2.5 2.3 0 1-.5 1.6-1.6 2.3-.8.5-1.1 1-1.1 1.8v.5"/><circle class="solid" cx="12" cy="17.2" r="1"/></svg>`,
   restart: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4"/><path d="M19.6 4.8v4.6h-4.6"/></svg>`,
   chevron: `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>`,
+  stepBack: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 6.5 5.5 12 11 17.5"/><path d="M6 12h12.5"/></svg>`,
+  stepForward: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 6.5 18.5 12 13 17.5"/><path d="M18 12H5.5"/></svg>`,
   target: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>`,
   shield: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7 3v6c0 4.3-2.8 7.4-7 9-4.2-1.6-7-4.7-7-9V6l7-3Z"/><path d="m8.8 12 2.1 2.1 4.4-4.4"/></svg>`,
 };
@@ -120,6 +122,25 @@ export class HUD {
             <div class="panel-heading"><span>БОЕКОМПЛЕКТ</span><small>ВЫБОР СНАРЯДА</small></div>
             <div class="ammo-list" role="group" aria-label="Выбор боеприпаса">
               ${AMMO_LIST.map(ammoCard).join('')}
+            </div>
+            <div class="move-panel" id="move-panel" data-active="false">
+              <div class="move-panel__head">
+                <span>МАНЕВР</span>
+                <small>← / →</small>
+              </div>
+              <div class="move-panel__row">
+                <button class="move-step" type="button" data-move="-1" aria-label="Шаг назад" title="Шаг назад (←)">
+                  ${ICONS.stepBack}
+                </button>
+                <div class="move-panel__gauge">
+                  <b id="move-steps">0</b><span id="move-total">/ 0</span>
+                </div>
+                <button class="move-step" type="button" data-move="1" aria-label="Шаг вперёд" title="Шаг вперёд (→)">
+                  ${ICONS.stepForward}
+                </button>
+              </div>
+              <div class="move-panel__pips" id="move-pips" aria-hidden="true"></div>
+              <button class="move-ready" type="button" id="move-ready" disabled>К ПРИЦЕЛУ</button>
             </div>
           </div>
 
@@ -295,13 +316,15 @@ export class HUD {
             <div><kbd>Q</kbd><kbd>E</kbd><span>Мощность выстрела</span></div>
             <div><kbd>A</kbd><kbd>D</kbd><span>Азимут / горизонт</span></div>
             <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>Тип боеприпаса</span></div>
-            <div><kbd>ПРОБЕЛ</kbd><span>Залп</span></div>
+            <div><kbd>←</kbd><kbd>→</kbd><span>Манёвр: шаг назад / вперёд</span></div>
+            <div><kbd>ПРОБЕЛ</kbd><span>К прицелу, затем залп</span></div>
             <div><kbd>ESC</kbd><span>Закрыть окно</span></div>
           </div>
           <div class="help-notes">
             <p><b>БАЛЛИСТИКА.</b> Снаряд летит по физической дуге. Чем выше мощность, тем дальше залп. Высокие углы позволяют перебросить снаряд через хребет.</p>
             <p><b>БОЕПРИПАСЫ.</b> Тяжёлый фугас даёт большую воронку и урон по площади. Кассетный снаряд раскрывается в апогее на пять суббоеприпасов.</p>
             <p><b>РЕЛЬЕФ.</b> Воронки меняют ландшафт и влияют на последующие выстрелы. Наведите курсор на дугу прогноза, чтобы оценить решение.</p>
+            <p><b>МАНЁВР.</b> Ход начинается с манёвра: у экипажа есть несколько шагов, чтобы сменить позицию. Крутой подъём, обрыв или воронка шаг отменяют, а стрельба открывается только после остановки — сначала «К ПРИЦЕЛУ», затем залп.</p>
           </div>
           <footer><span>СОВЕТ: ПРЯМОЕ ПОПАДАНИЕ НАНОСИТ ПОВЫШЕННЫЙ УРОН</span><button type="button" class="ghost-button" data-close-help>ПОНЯТНО</button></footer>
         </div>
@@ -360,6 +383,17 @@ export class HUD {
         if (button.disabled) return;
         this.actions.selectAmmo(button.dataset.ammo);
       });
+    });
+
+    this.root.querySelectorAll('[data-move]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.disabled) return;
+        this.actions.moveStep(Number(button.dataset.move));
+      });
+    });
+    this.q('#move-ready').addEventListener('click', () => {
+      if (this.q('#move-ready').disabled) return;
+      this.actions.readyToFire();
     });
 
     for (const [key, input] of Object.entries(this.inputs)) {
@@ -433,6 +467,7 @@ export class HUD {
     this.phase = phase;
     this.turnRibbon.dataset.side = side;
     const labels = {
+      player_move: ['ВАШ ХОД', 'МАНЕВР · РАСХОДУЙТЕ ШАГИ'],
       player_aim: ['ВАШ ХОД', 'РЕШЕНИЕ ГОТОВО · ВЫБЕРИТЕ ОГОНЬ'],
       player_firing: ['СНАРЯД В ПОЛЁТЕ', 'СОПРОВОЖДЕНИЕ · НАБЛЮДЕНИЕ'],
       enemy_thinking: ['ХОД ПРОТИВНИКА', 'ЦЕЛЬ ЗАХВАЧЕНА · РАСЧЁТ ТРАЕКТОРИИ'],
@@ -454,13 +489,23 @@ export class HUD {
       side === 'player' && !busy ? 'ГОТОВ' : side === 'player' ? 'АКТИВЕН' : 'ОЖИДАНИЕ';
     this.q('[data-tank-state]', this.cards.enemy).textContent =
       side === 'enemy' ? 'АКТИВЕН' : 'ОЖИДАНИЕ';
-    const canControl = phase === 'player_aim';
+    // Aiming stays live while manoeuvring so the dotted arc tracks the hull,
+    // but firing is reserved for the gunnery phase.
+    const canAim = phase === 'player_aim' || phase === 'player_move';
+    const canFire = phase === 'player_aim';
     this.hud.dataset.phase = phase;
-    this.setControlsEnabled(canControl);
-    this.q('#fire-button').disabled = !canControl;
-    this.q('#command-deck').classList.toggle('is-locked', !canControl);
+    this.setControlsEnabled(canAim);
+    this.q('#fire-button').disabled = !canFire;
+    this.q('#command-deck').classList.toggle('is-locked', !canAim);
+    this.q('#move-panel').classList.toggle('is-active', phase === 'player_move');
     this.q('#solution-state').textContent =
-      phase === 'player_aim' ? 'РЕШЕНИЕ ГОТОВО' : phase === 'player_firing' ? 'СНАРЯД В ПОЛЁТЕ' : 'ЗАБЛОКИРОВАНО';
+      phase === 'player_aim'
+        ? 'РЕШЕНИЕ ГОТОВО'
+        : phase === 'player_move'
+          ? 'МАНЕВР'
+          : phase === 'player_firing'
+            ? 'СНАРЯД В ПОЛЁТЕ'
+            : 'ЗАБЛОКИРОВАНО';
     this.q('#solution-state').classList.toggle('is-alert', phase === 'enemy_firing' || phase === 'enemy_aiming');
   }
 
@@ -483,7 +528,8 @@ export class HUD {
       const selected = id === selectedId;
       button.classList.toggle('is-selected', selected);
       button.setAttribute('aria-pressed', String(selected));
-      button.disabled = this.hud.dataset.phase !== 'player_aim' || count <= 0;
+      const phase = this.hud.dataset.phase;
+      button.disabled = (phase !== 'player_aim' && phase !== 'player_move') || count <= 0;
     });
     const ammo = AMMO_LIST.find((entry) => entry.id === selectedId) ?? AMMO_LIST[0];
     this.q('#ammo-code').textContent = ammo.code;
@@ -491,6 +537,40 @@ export class HUD {
     this.q('#ammo-description').textContent = ammo.description;
     this.root.style.setProperty('--ammo-accent', ammo.uiColor);
     this.q('#expected-damage').style.color = ammo.uiColor;
+  }
+
+  /**
+   * Reflects the manoeuvre phase: remaining steps, whether a step is legal and
+   * whether the hull is currently animating one.
+   */
+  setMoveState({
+    active = false,
+    isMoving = false,
+    stepsLeft = 0,
+    stepsTotal = 0,
+    canStepBackward = false,
+    canStepForward = false,
+  } = {}) {
+    const panel = this.q('#move-panel');
+    panel.dataset.active = String(active);
+    panel.classList.toggle('is-moving', isMoving);
+    this.q('#move-steps').textContent = String(Math.max(0, stepsLeft));
+    this.q('#move-total').textContent = `/ ${stepsTotal}`;
+
+    const blocked = !active || isMoving;
+    this.q('[data-move="-1"]').disabled = blocked || !canStepBackward;
+    this.q('[data-move="1"]').disabled = blocked || !canStepForward;
+    this.q('#move-ready').disabled = !active;
+
+    const pips = this.q('#move-pips');
+    if (pips.childElementCount !== stepsTotal) {
+      pips.innerHTML = Array.from({ length: stepsTotal }, () => '<i></i>').join('');
+    }
+    // Pips drain from the left: what is still lit is what is still walkable.
+    const spent = Math.max(0, stepsTotal - stepsLeft);
+    [...pips.children].forEach((pip, index) => {
+      pip.classList.toggle('is-spent', index < spent);
+    });
   }
 
   setControlValues({ elevation, power, azimuth }) {
@@ -731,6 +811,7 @@ export class HUD {
     this.hideResult();
     this.hideBanner();
     this.closeHelp();
+    this.setMoveState();
     this.hud.classList.remove('is-free-view');
     this.logList.innerHTML = '';
     this.damageLayer.innerHTML = '';

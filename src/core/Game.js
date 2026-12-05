@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BALLISTICS, COMBAT, DEFAULT_MODE, IDENTITIES, TURN, WORLD } from './GameConfig.js';
+import { BALLISTICS, COMBAT, DEFAULT_MODE, IDENTITIES, MOVE, TURN, WORLD } from './GameConfig.js';
 import { clamp } from './MathUtils.js';
 import { EventBus } from './EventBus.js';
 import { AMMO, getAmmo, powerToSpeed } from '../gameplay/AmmoCatalog.js';
@@ -49,6 +49,9 @@ export class Game {
       facingSign: -1,
     });
     this.tanks = [this.player, this.enemy];
+    // Hulls never overlap: each tank knows who it must keep its distance from.
+    this.player.opponents = [this.enemy];
+    this.enemy.opponents = [this.player];
 
     this.combat = new CombatSystem({
       terrain: this.world.terrain,
@@ -118,6 +121,8 @@ export class Game {
         selectAmmo: (id) => this.selectAmmo(id),
         setControl: (key, value) => this.setControl(key, value),
         adjust: (delta) => this.adjustControls(delta),
+        moveStep: (direction) => this.movePlayer(direction),
+        readyToFire: () => this.finishMovePhase(),
         toggleMute: (muted) => this.audio.setMuted(muted),
       },
       projectToScreen: (point) => this.projectToScreen(point),
@@ -128,8 +133,11 @@ export class Game {
         fire: () => this.firePlayer(),
         selectAmmo: (id) => this.selectAmmo(id),
         adjust: (delta) => this.adjustControls(delta),
+        moveStep: (direction) => this.movePlayer(direction),
+        readyToFire: () => this.finishMovePhase(),
       },
-      isEnabled: () => this.canPlayerAct(),
+      isEnabled: () => this.canPlayerAdjust(),
+      canMove: () => this.canPlayerMove(),
       isTyping: (event) => {
         const tag = event.target?.tagName;
         return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -162,13 +170,28 @@ export class Game {
     };
   }
 
-  canPlayerAct() {
+  /** No modal overlay is currently asking for input. */
+  overlaysClosed() {
     return (
-      this.state === 'player_aim' &&
       !this.hud.startVisible &&
       !this.hud.helpModal.classList.contains('is-visible') &&
       !this.hud.resultScreen.classList.contains('is-visible')
     );
+  }
+
+  /** Firing is only legal once the gunnery phase is open. */
+  canPlayerAct() {
+    return this.state === 'player_aim' && this.overlaysClosed();
+  }
+
+  /** Aim, power and ammunition stay adjustable while manoeuvring. */
+  canPlayerAdjust() {
+    return (this.state === 'player_aim' || this.state === 'player_move') && this.overlaysClosed();
+  }
+
+  /** A step is legal during the manoeuvre phase, and never mid-animation. */
+  canPlayerMove() {
+    return this.state === 'player_move' && this.overlaysClosed() && !this.player.isMoving;
   }
 
   /** Both crews are still in the fight and the match is not finished. */
@@ -245,13 +268,16 @@ export class Game {
     if (!this.isBattleActive()) return;
     this.clearTimers();
     this.activeSide = 'player';
-    this.state = 'player_aim';
+    // The turn opens on manoeuvre: the player spends steps, then switches to
+    // gunnery (which is the only state that may fire).
+    this.state = 'player_move';
+    this.player.beginTurnMove();
     this.player.setActive(true);
     this.enemy.setActive(false);
     this.ensureSelectedAmmo();
     this.player.setAim(this.playerAim.elevation, this.playerAim.azimuth, true);
     this.hud.setTurn(this.turn, 'player');
-    this.hud.setPhase('player_aim', { side: 'player' });
+    this.hud.setPhase('player_move', { side: 'player' });
     this.hud.setAmmo(this.player.inventory, this.selectedAmmo);
     this.hud.setControlValues(this.playerAim);
     this.hud.showBanner(
@@ -266,7 +292,75 @@ export class Game {
     this.predictionTimer = 0;
     this.world.preview.hide();
     this.updatePrediction(0, true);
+    this.syncMoveHud();
     this.syncHud(true);
+  }
+
+  /**
+   * Spends one manoeuvre step. Legal only while the manoeuvre phase is open and
+   * the previous step has finished animating, so the player can never fire from
+   * a muzzle position that the prediction does not know about yet.
+   */
+  movePlayer(direction) {
+    if (!this.canPlayerMove()) {
+      if (this.state === 'player_move' && this.player.isMoving) {
+        this.hud.log('ИДЁТ МАНЕВР', 'neutral');
+      }
+      return;
+    }
+    const step = this.player.beginStep(direction);
+    if (!step) {
+      this.audio.playUi();
+      this.hud.log('ПУТЬ ЗАКРЫТ', 'danger');
+      this.syncMoveHud();
+      return;
+    }
+    this.audio.playUi();
+    this.world.cameraRig.addShake(0.05);
+    // The muzzle moved: the dotted arc and the telemetry must follow.
+    this.predictionDirty = true;
+    this.predictionTimer = 0;
+    this.syncMoveHud();
+    this.syncHud(true);
+  }
+
+  /**
+   * Closes the manoeuvre phase and hands the turn over to the gunners. Refused
+   * mid-step so the player can never fire from a position the arc has not
+   * caught up with yet.
+   */
+  finishMovePhase() {
+    if (this.state !== 'player_move' || this.player.isMoving) return;
+    this.state = 'player_aim';
+    this.hud.setPhase('player_aim', { side: 'player' });
+    this.predictionDirty = true;
+    this.predictionTimer = 0;
+    this.updatePrediction(0, true);
+    this.syncMoveHud();
+    this.syncHud(true);
+  }
+
+  /** The step animation ended: recompute the arc from the new position. */
+  onStepFinished() {
+    this.predictionDirty = true;
+    this.predictionTimer = 0;
+    this.updatePrediction(0, true);
+    this.syncMoveHud();
+  }
+
+  syncMoveHud() {
+    const options =
+      this.state === 'player_move' && !this.player.isMoving
+        ? this.player.stepOptions()
+        : { backward: false, forward: false };
+    this.hud.setMoveState({
+      active: this.state === 'player_move',
+      isMoving: this.player.isMoving,
+      stepsLeft: this.player.moveSteps,
+      stepsTotal: MOVE.stepsPerRound,
+      canStepBackward: Boolean(options.backward),
+      canStepForward: Boolean(options.forward),
+    });
   }
 
   startEnemyTurn() {
@@ -630,7 +724,7 @@ export class Game {
   }
 
   setControl(key, value) {
-    if (!this.canPlayerAct()) return;
+    if (!this.canPlayerAdjust()) return;
     if (key === 'elevation') {
       this.playerAim.elevation = clamp(Number(value), BALLISTICS.minElevation, BALLISTICS.maxElevation);
     } else if (key === 'power') {
@@ -644,7 +738,7 @@ export class Game {
   }
 
   adjustControls(delta) {
-    if (!this.canPlayerAct()) return;
+    if (!this.canPlayerAdjust()) return;
     this.playerAim.elevation = clamp(
       this.playerAim.elevation + (delta.elevation ?? 0),
       BALLISTICS.minElevation,
@@ -670,7 +764,7 @@ export class Game {
   }
 
   selectAmmo(id) {
-    if (!this.canPlayerAct()) return;
+    if (!this.canPlayerAdjust()) return;
     if (!AMMO[id]) return;
     if (!this.player.canUseAmmo(id)) {
       this.hud.log('БОЕКОМПЛЕКТ ИСЧЕРПАН', 'danger');
@@ -686,6 +780,11 @@ export class Game {
   }
 
   firePlayer() {
+    // During manoeuvre the trigger just opens the gunnery phase.
+    if (this.state === 'player_move') {
+      this.finishMovePhase();
+      return;
+    }
     if (!this.canPlayerAct()) return;
     if (!this.player.canUseAmmo(this.selectedAmmo)) {
       this.ensureSelectedAmmo();
@@ -707,7 +806,7 @@ export class Game {
   }
 
   updatePrediction(dt, force = false) {
-    if (this.state !== 'player_aim') return;
+    if (this.state !== 'player_aim' && this.state !== 'player_move') return;
     this.predictionTimer -= dt;
     if (!force && !this.predictionDirty && this.predictionTimer > 0) return;
     this.predictionDirty = false;
@@ -818,10 +917,16 @@ export class Game {
     if (this.disposed) return;
     this.elapsed += dt;
     this.updateTimers(dt);
+    const wasMoving = this.player.isMoving;
     this.player.update(dt, this.world.effects, this.elapsed);
     this.enemy.update(dt, this.world.effects, this.elapsed);
+    if (wasMoving && !this.player.isMoving) this.onStepFinished();
     this.playerController.update(dt);
+    // Keep the dotted arc glued to the hull while it drives.
+    if (this.player.isMoving) this.predictionDirty = true;
     this.updatePrediction(dt);
+    // Soft follow keeps a hull that drives off its platform inside the frame.
+    this.world.cameraRig.setFollowTarget((this.player.x + this.enemy.x) * 0.5);
 
     this.projectiles.update(dt);
     const focus = this.projectiles.getFocusPoint();
@@ -835,6 +940,7 @@ export class Game {
     this.hudSyncTimer -= dt;
     if (this.hudSyncTimer <= 0) {
       this.hudSyncTimer = 0.1;
+      this.syncMoveHud();
       this.syncHud(false);
     }
     this.hud.update(dt);
@@ -876,6 +982,7 @@ export class Game {
       aim: { ...tank.aim },
       isMoving: Boolean(tank.isMoving),
       moveSteps: tank.moveSteps ?? 0,
+      stepOptions: tank.stepOptions ? tank.stepOptions() : { backward: false, forward: false },
     };
   }
 

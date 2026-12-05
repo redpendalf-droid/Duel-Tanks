@@ -3,9 +3,10 @@
  * single owner of aim state and turn validation.
  */
 export class PlayerController {
-  constructor({ actions, isEnabled, isTyping }) {
+  constructor({ actions, isEnabled, canMove, isTyping }) {
     this.actions = actions;
     this.isEnabled = isEnabled;
+    this.canMove = canMove;
     this.isTyping = isTyping;
     this.held = new Set();
     this.enabled = true;
@@ -25,7 +26,11 @@ export class PlayerController {
       if (event.repeat) return;
       this.held.add(code);
       if (!this.isEnabled?.()) return;
-      if (code === 'Space' || code === 'Enter') {
+      if (code === 'ArrowLeft' || code === 'ArrowRight') {
+        // Manoeuvre steps are the only arrow-key action; they are refused
+        // outside the movement phase and while a step is still animating.
+        if (this.canMove?.()) this.actions.moveStep(code === 'ArrowRight' ? 1 : -1);
+      } else if (code === 'Space' || code === 'Enter') {
         this.actions.fire();
       } else if (code === 'Digit1') {
         this.actions.selectAmmo('standard');

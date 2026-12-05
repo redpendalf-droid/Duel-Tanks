@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright-core';
-import { COMBAT, WORLD } from '../../src/core/GameConfig.js';
+import { COMBAT, MOVE, WORLD } from '../../src/core/GameConfig.js';
 import { AMMO } from '../../src/gameplay/AmmoCatalog.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -100,6 +100,12 @@ function stateSnapshot(page) {
       prediction: window.__TANK_GAME__.getPrediction(),
       lastVolley: window.__TANK_GAME__.getLastVolley(),
       craters: game.world.terrain.craterCount,
+      phase: game.hud.hud?.dataset.phase ?? null,
+      move: {
+        steps: game.player.moveSteps,
+        isMoving: game.player.isMoving,
+        options: game.debugSnapshot().player.stepOptions,
+      },
       mode: game.mode,
       volleyIndex: game.volleyIndex,
       scores: { ...game.scores },
@@ -166,9 +172,11 @@ async function run() {
 
     // Enter must launch the battle, and must not leak into PlayerController as FIRE.
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => window.__game.state === 'player_aim');
+    // The turn opens on manoeuvre: steps first, gunnery afterwards.
+    await page.waitForFunction(() => window.__game.state === 'player_move');
     const started = await stateSnapshot(page);
-    assert.equal(started.state, 'player_aim');
+    assert.equal(started.state, 'player_move');
+    assert.equal(started.phase, 'player_move');
     assert.equal(started.stats.playerShots, 0, 'Enter on the start screen must not fire a shell');
     assert.equal(started.prediction.impacts.length, 1);
     assert.equal(started.prediction.impacts[0].type, 'terrain');
@@ -178,6 +186,102 @@ async function run() {
     const openingX = started.prediction.impacts[0].point.x;
     assert.ok(openingX > 0 && openingX < WORLD.maxX, `Opening shot landed at x=${openingX}`);
     assert.equal(started.mode, 'duel');
+    assert.equal(started.move.steps, MOVE.stepsPerRound, 'A turn starts with a full step budget');
+    assert.equal(started.move.isMoving, false);
+
+    // --- manoeuvre phase -------------------------------------------------
+    // One arrow press is one step, and the hull really moves.
+    await page.keyboard.press('ArrowLeft');
+    await advanceUntil(page, (game) => !game.player.isMoving);
+    const stepped = await stateSnapshot(page);
+    assert.equal(stepped.move.steps, started.move.steps - 1, 'ArrowLeft must spend one manoeuvre step');
+    assert.ok(
+      stepped.positions.player.x < started.positions.player.x - 1,
+      `A backward step must move the hull: ${started.positions.player.x} -> ${stepped.positions.player.x}`,
+    );
+    assert.notEqual(
+      stepped.prediction.impacts[0].point.x,
+      started.prediction.impacts[0].point.x,
+      'The arc must be recomputed for the new muzzle position',
+    );
+
+    // Mid-step the turn stays pinned to manoeuvre: neither the trigger nor
+    // "К ПРИЦЕЛУ" may cut the animation short (one integrator, one truth).
+    const midStep = await page.evaluate(() => {
+      const game = window.__game;
+      const api = window.__TANK_GAME__;
+      const beforeX = game.player.x;
+      const muzzleBefore = game.player.getMuzzleState().origin;
+      api.moveStep(1);
+      const moving = game.player.isMoving;
+      const stepsDuring = game.player.moveSteps;
+      api.fire();
+      const stateAfterFire = game.state;
+      api.readyToFire();
+      const stateAfterReady = game.state;
+      game.advance(3, { render: false });
+      const muzzleAfter = game.player.getMuzzleState().origin;
+      return {
+        muzzleShift: {
+          x: muzzleAfter.x - muzzleBefore.x,
+          z: muzzleAfter.z - muzzleBefore.z,
+        },
+        moving,
+        stepsDuring,
+        stateAfterFire,
+        stateAfterReady,
+        shots: game.stats.playerShots,
+        isMoving: game.player.isMoving,
+        state: game.state,
+        movedForward: game.player.x > beforeX,
+      };
+    });
+    assert.equal(midStep.moving, true, 'moveStep must animate the step');
+    assert.equal(midStep.stateAfterFire, 'player_move', 'FIRE mid-step must not open the gunnery phase');
+    assert.equal(midStep.stateAfterReady, 'player_move', 'Switching to gunnery mid-step must be refused');
+    assert.equal(midStep.shots, 0, 'Nothing may fire during a step');
+    assert.equal(midStep.isMoving, false, 'The step must finish on its own');
+    assert.equal(midStep.movedForward, true, 'The step must move the hull forward');
+    // The gun travels with the hull, so preview and live shot keep sharing a
+    // single muzzle position. The hull also pitches on the new ground, which
+    // swings the long barrel around the hull origin: hence the slack of one
+    // footprint around the step distance.
+    assert.ok(midStep.muzzleShift.x > 0, 'The muzzle must travel forward with the hull');
+    assert.ok(
+      Math.abs(midStep.muzzleShift.x - MOVE.stepDistance) < MOVE.footprint,
+      `The muzzle must travel roughly one step (got ${midStep.muzzleShift.x})`,
+    );
+    assert.ok(Math.abs(midStep.muzzleShift.z) < 0.05, 'A step must not slide the gun sideways');
+
+    // A step into the gap behind the platform is refused outright.
+    const beforeBlocked = await stateSnapshot(page);
+    await page.evaluate(() => window.__TANK_GAME__.moveStep(-1));
+    await advanceUntil(page, (game) => !game.player.isMoving);
+    const blockedStep = await stateSnapshot(page);
+    assert.equal(blockedStep.move.steps, beforeBlocked.move.steps - 1, 'The first step back is legal');
+    await page.evaluate(() => window.__TANK_GAME__.moveStep(-1));
+    await advanceUntil(page, (game) => !game.player.isMoving);
+    const refusedStep = await stateSnapshot(page);
+    assert.equal(refusedStep.move.steps, blockedStep.move.steps, 'A refused step must not spend the budget');
+    assert.equal(
+      refusedStep.positions.player.x,
+      blockedStep.positions.player.x,
+      'A refused step must not move the hull',
+    );
+
+    // Back to the platform the battle started on, then open the gunnery phase.
+    await page.evaluate(() => window.__TANK_GAME__.moveStep(1));
+    await advanceUntil(page, (game) => !game.player.isMoving);
+    const backHome = await stateSnapshot(page);
+    assert.ok(
+      Math.abs(backHome.positions.player.x - started.positions.player.x) < 0.6,
+      `The step back must be reversible: ${backHome.positions.player.x}`,
+    );
+
+    await page.keyboard.press('Space');
+    const aiming = await stateSnapshot(page);
+    assert.equal(aiming.stats.playerShots, 0, 'Switching to gunnery must not fire');
+    assert.equal(aiming.phase, 'player_aim');
 
     // The dotted preview and the live shell must share one integrator.
     await page.evaluate(() => window.__TANK_GAME__.setControls({ elevation: 52, power: 57, ammo: 'standard' }));
@@ -216,26 +320,32 @@ async function run() {
     assert.equal(impact.stats.playerHits, 1);
     assert.equal(impact.stats.playerDirect, 1);
 
-    await advanceUntil(page, (game) => ['player_aim', 'game_over'].includes(game.state));
+    // A new turn always opens on manoeuvre again.
+    await advanceUntil(page, (game) => ['player_move', 'game_over'].includes(game.state));
     const afterEnemy = await stateSnapshot(page);
-    assert.ok(['player_aim', 'game_over'].includes(afterEnemy.state));
+    assert.ok(['player_move', 'game_over'].includes(afterEnemy.state));
     assert.ok(afterEnemy.stats.enemyShots >= 1, 'The enemy commander should have taken its turn');
 
     // Restart from a live turn, then exercise cluster dud accounting.
     await page.evaluate(() => window.__TANK_GAME__.restart());
-    await page.waitForFunction(() => window.__game.state === 'player_aim');
+    await page.waitForFunction(() => window.__game.state === 'player_move');
     const restarted = await stateSnapshot(page);
+    assert.equal(restarted.move.steps, MOVE.stepsPerRound, 'A restart restores the step budget');
     assert.equal(restarted.health[0], COMBAT.maxHealth);
     assert.equal(restarted.health[1], COMBAT.maxHealth);
     assert.equal(restarted.turn, 1);
     assert.equal(restarted.stats.playerShots, 0);
 
+    // Ammunition and aim can be prepared during manoeuvre; firing needs gunnery.
     await page.evaluate(() => window.__TANK_GAME__.setControls({ elevation: 10, power: 100, ammo: 'cluster' }));
     const dudPrediction = await stateSnapshot(page);
     assert.equal(dudPrediction.prediction.impacts.length, 1);
     assert.equal(dudPrediction.prediction.impacts[0].dud, true);
     assert.equal(dudPrediction.ammo.cluster, 2);
-    await page.evaluate(() => window.__TANK_GAME__.fire());
+    await page.evaluate(() => {
+      window.__TANK_GAME__.readyToFire();
+      window.__TANK_GAME__.fire();
+    });
     await advanceUntil(page, (game) => game.lastVolley?.owner?.id === 'player');
     const dudVolley = await stateSnapshot(page);
     assert.equal(dudVolley.lastVolley.impacts[0].dud, true);
@@ -265,16 +375,18 @@ async function run() {
 
     await page.focus('#result-restart');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => window.__game.state === 'player_aim');
+    await page.waitForFunction(() => window.__game.state === 'player_move');
     const afterResultRestart = await stateSnapshot(page);
-    assert.equal(afterResultRestart.state, 'player_aim');
+    assert.equal(afterResultRestart.state, 'player_move');
     assert.equal(afterResultRestart.stats.playerShots, 0, 'Enter on restart must not fire a shell');
     assert.equal(afterResultRestart.health[0], COMBAT.maxHealth);
     assert.equal(afterResultRestart.health[1], COMBAT.maxHealth);
     assert.equal(afterResultRestart.turn, 1);
 
     assert.deepEqual(pageErrors, []);
-    console.log('E2E smoke passed: menu -> Enter start -> preview/live parity -> AI turn -> restart -> cluster dud -> result -> keyboard restart.');
+    console.log(
+      'E2E smoke passed: menu -> Enter start -> manoeuvre steps -> gunnery -> preview/live parity -> AI turn -> restart -> cluster dud -> result -> keyboard restart.',
+    );
   } finally {
     await browser?.close().catch(() => {});
     if (server) {
