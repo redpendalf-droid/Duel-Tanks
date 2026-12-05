@@ -1,16 +1,18 @@
 import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import * as THREE from 'three';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { WORLD } from '../../src/core/GameConfig.js';
+import { scoreHit } from '../../src/gameplay/BattleRules.js';
 import { getAmmo } from '../../src/gameplay/AmmoCatalog.js';
 import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
-import { HazardSystem } from '../../src/gameplay/HazardSystem.js';
-import { createHeightfield, createTank } from './helpers.js';
+import { computeDownhillFootprint, HazardSystem } from '../../src/gameplay/HazardSystem.js';
+import { Effects } from '../../src/world/Effects.js';
+import { createHeightfield, createTank, installCanvasStub } from './helpers.js';
 
 const noop = () => {};
 
-function createHarness({ hazardTurns = null } = {}) {
+function createHarness({ hazardTurns = null, spread = null, terrain = createHeightfield({ ground: 0, ridge: 0 }) } = {}) {
   const scene = new THREE.Scene();
-  const terrain = createHeightfield({ ground: 0, ridge: 0 });
   const events = [];
   const effects = {
     explosion: noop,
@@ -30,7 +32,12 @@ function createHarness({ hazardTurns = null } = {}) {
   const ammo = getAmmo('napalm');
   const zone = hazards.spawn({
     position: { x: 0, y: 0, z: 0 },
-    ammo: hazardTurns ? { ...ammo, payload: ammo.payload.map((entry) => entry.type === 'hazard' ? { ...entry, turns: hazardTurns } : entry) } : ammo,
+    ammo: {
+      ...ammo,
+      payload: ammo.payload.map((entry) => entry.type === 'hazard'
+        ? { ...entry, turns: hazardTurns ?? entry.turns, spread }
+        : entry),
+    },
     ownerTank: tanks[1],
   });
   return { scene, terrain, tanks, combat, hazards, ammo, zone, events };
@@ -77,7 +84,6 @@ describe('HazardSystem', () => {
   });
 
   it('reports the zone lifecycle on the bus', () => {
-    const { hazarper, ...rest } = {};
     const harness = createHarness({ hazardTurns: 2 });
     harness.hazards.tickTurn();
     harness.hazards.tickTurn();
@@ -137,4 +143,98 @@ describe('HazardSystem', () => {
     expect(hazards.zones.length).toBe(before);
     expect(scene.children.length).toBeGreaterThan(0);
   });
+});
+
+const spread = { step: 1, downhillReach: 4, maxRise: 0.3 };
+
+function basin() {
+  const terrain = createHeightfield({ ground: 0, ridge: 0 });
+  terrain.heightAt = (x) => Math.max(0, 4 - x * 0.6);
+  return terrain;
+}
+
+describe('downhill hazard spread', () => {
+  it('reaches a low point beyond the ordinary radius and stops at a wall', () => {
+    const terrain = basin();
+    const position = { x: 0, y: 20, z: 0 };
+    const open = computeDownhillFootprint(terrain, position, 5.4, spread);
+    expect(open.origin.y).toBeCloseTo(4.12);
+    expect(open.occupied.has('8,0')).toBe(true);
+    expect(open.occupied.has('-2,0')).toBe(false);
+    expect(computeDownhillFootprint(terrain, position, 5.4, spread)).toEqual(open);
+
+    terrain.firstWallHit = (a, b) => (a.x < 3.5 && b.x > 3.5 ? 0.5 : null);
+    const screened = computeDownhillFootprint(terrain, position, 5.4, spread);
+    expect(screened.cells.every(({ x }) => x <= 3)).toBe(true);
+    const edge = computeDownhillFootprint(terrain, { x: WORLD.maxX, z: WORLD.maxZ }, 5.4, spread);
+    expect(edge.cells.every(({ x, z }) => x <= WORLD.maxX && z <= WORLD.maxZ)).toBe(true);
+  });
+
+  it('shares the footprint between forecast and damage while preserving burn scoring', () => {
+    const terrain = basin();
+    const { hazards, combat, tanks, zone } = createHarness({ terrain, spread });
+    const [target, owner] = tanks;
+    target.x = 8;
+    target.baseY = terrain.heightAt(target.x, 0);
+    owner.x = 2;
+    owner.baseY = terrain.heightAt(owner.x, 0);
+    combat.preserveArmour = true;
+    expect(hazards.zonesNear(target)).toEqual([zone]);
+    expect(hazards.zonesNear({ x: -2, z: 0 })).toHaveLength(0);
+    expect(hazards.zonesNear({ x: 10, z: 0 }, 1)).toEqual([zone]);
+    const expected = hazards.forecast(target);
+    expect(expected).toBeGreaterThan(0);
+
+    target.inTunnel = true;
+    expect(hazards.forecast(target)).toBe(0);
+    target.inTunnel = false;
+    target.isAirborne = true;
+    expect(hazards.forecast(target)).toBe(0);
+    target.isAirborne = false;
+
+    const { hits } = hazards.tickTurn();
+    expect(hits).toHaveLength(2);
+    expect(hits[0]).toMatchObject({ tank: target, owner, amount: expected });
+    expect(scoreHit(hits[0], hits[0].ammo)).toBeGreaterThan(0);
+    expect(scoreHit(hits[1], hits[1].ammo)).toBeLessThan(0);
+    expect(tanks.map((tank) => tank.health)).toEqual([120, 120]);
+  });
+
+  it('drapes the same cells over terrain revisions and releases the overlay on expiry', () => {
+    const terrain = basin();
+    const { hazards, zone } = createHarness({ terrain, spread, hazardTurns: 1 });
+    const { geometry, material } = zone.mesh.userData.surface;
+    const position = geometry.getAttribute('position');
+    const before = position.getY(0);
+    const oldHeight = terrain.heightAt;
+    terrain.heightAt = (x, z) => oldHeight(x, z) - 0.6;
+    terrain.revision += 1;
+    hazards.update(0.13);
+    expect(position.getY(0)).toBeCloseTo(before - 0.6);
+    const disposed = [];
+    geometry.addEventListener('dispose', () => disposed.push(geometry));
+    material.addEventListener('dispose', () => disposed.push(material));
+    hazards.tickTurn();
+    expect(disposed).toEqual([geometry, material]);
+    expect(hazards.group.children).toHaveLength(0);
+  });
+});
+
+it('emits pooled bouncing hail at the supplied ground spots', () => {
+  const restoreCanvas = installCanvasStub();
+  vi.stubGlobal('window', { devicePixelRatio: 1 });
+  let effects;
+  try {
+    effects = new Effects(new THREE.Scene(), basin());
+    effects.hailBurst({ position: { x: 0, y: 9, z: 0 }, spots: [{ x: 6, y: 5, z: 1 }] });
+    const hail = effects.sparks.particles.filter((particle) => particle.active);
+    expect(hail).toHaveLength(180);
+    expect(hail.every(({ bounce, collide }) => collide && bounce > 0)).toBe(true);
+    expect(hail.every(({ position }) => Math.hypot(position.x - 6, position.z - 1) < 0.71)).toBe(true);
+    expect(hail.every(({ position }) => position.y > effects.terrain.heightAt(position.x, position.z))).toBe(true);
+  } finally {
+    effects?.dispose();
+    vi.unstubAllGlobals();
+    restoreCanvas();
+  }
 });

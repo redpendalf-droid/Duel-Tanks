@@ -896,9 +896,49 @@ async function run() {
       }
     }
 
+    for (const [id, count] of [
+      ['napalm', 1], ['hailstorm', 16], ['chainreaction', 7],
+      ['pineapple', 9], ['crazyivan', 7], ['spider', 8],
+    ]) {
+      await page.evaluate(() => window.__TANK_GAME__.restart());
+      const card = page.locator(`[data-ammo="${id}"]`);
+      assert.equal(await card.getAttribute('data-count'), '∞');
+      await card.click();
+      assert.equal(await page.locator('#ammo-description').textContent(), AMMO[id].description);
+      const forecast = await page.evaluate((count) => {
+        const api = window.__TANK_GAME__;
+        api.readyToFire();
+        for (const elevation of [52, 45, 60]) {
+          for (let power = 48; power <= 66; power += 2) {
+            const { prediction } = api.setControls({ elevation, power });
+            if (prediction?.impacts.length !== count || prediction.impacts.some(({ type }) => type === 'out')) continue;
+            return prediction.impacts;
+          }
+        }
+        return null;
+      }, count);
+      assert.ok(forecast, `${id}: expected ${count} forecast impacts`);
+      await page.click('#fire-button');
+      if (id === 'chainreaction') {
+        await advanceUntil(page, (game) => (game.currentVolley?.impacts.length ?? 0) > 0);
+        const during = await page.evaluate(() => ({ impacts: window.__game.currentVolley?.impacts.length, active: window.__TANK_GAME__.getState().hasActiveProjectiles }));
+        assert.deepEqual(during, { impacts: 1, active: true });
+      }
+      await advanceUntil(page, (game) => game.lastVolley?.owner === game.player);
+      const fired = await page.evaluate(() => window.__TANK_GAME__.getState());
+      const keys = (impacts) => impacts.map(({ type, point, tankId, time }) => JSON.stringify([type, point, tankId, time])).sort();
+      assert.equal(fired.lastVolley.ammoId, id);
+      assert.equal(fired.stats.playerShots, 1);
+      assert.deepEqual(keys(fired.lastVolley.impacts), keys(forecast), `${id}: preview/live parity`);
+      if (id === 'napalm') {
+        assert.equal(fired.hazards.length, 1);
+        assert.ok(await page.evaluate(() => window.__game.hazards.zones[0].mesh.userData.surface?.isMesh));
+      }
+    }
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–E.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–F.',
     );
   } finally {
     await browser?.close().catch(() => {});

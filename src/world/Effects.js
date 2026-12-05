@@ -339,6 +339,33 @@ export class Effects {
     this.addLight(position, color, 18, 20, 0.25);
   }
 
+  /** Cosmetic hail rides the pooled collision particles. */
+  hailBurst({ position, spots = [], color = 0x9cdeff }) {
+    const center = new THREE.Vector3(position.x, this.terrain.heightAt(position.x, position.z), position.z);
+    this.makeFlashSprite(center, color, 1.2, 5.2, 0.28, 0.8);
+    for (let i = 0; i < 180; i += 1) {
+      const spot = spots.length ? spots[i % spots.length] : center;
+      const angle = Math.random() * Math.PI * 2;
+      const spread = Math.random() * (spots.length ? 0.7 : 3.4);
+      const x = spot.x + Math.cos(angle) * spread;
+      const z = spot.z + Math.sin(angle) * spread;
+      const speed = 2 + Math.random() * 7;
+      this.sparks.spawn({
+        position: new THREE.Vector3(x, this.terrain.heightAt(x, z) + 0.2 + Math.random() * 1.2, z),
+        velocity: new THREE.Vector3(Math.cos(angle) * speed, 1.6 + Math.random() * 5, Math.sin(angle) * speed),
+        size: 0.17 + Math.random() * 0.14,
+        endSize: 0.09,
+        life: 0.65 + Math.random() * 0.7,
+        opacity: 0.85,
+        color: i % 4 === 0 ? 0xffffff : color,
+        gravity: -22,
+        drag: 0.25,
+        collide: true,
+        bounce: 0.72,
+      });
+    }
+  }
+
   earthBurst({ position, radius, color }) {
     for (let i = 0; i < 20; i += 1) {
       const angle = i * Math.PI * 2 / 20;

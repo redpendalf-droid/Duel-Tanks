@@ -533,6 +533,7 @@ const SPECS = {
         turns: 3,
         color: 0xff7a3c,
         ignite: true,
+        spread: { step: 1, downhillReach: 4, maxRise: 0.3 },
       },
     ],
     craterRadius: 3.6,
@@ -553,6 +554,55 @@ const SPECS = {
     },
     ai: Object.freeze({ role: 'attrition', cost: 0.1, preferWhen: 'attrition', minTargetRatio: 0.3 }),
   },
+  hailstorm: lightRound({
+    id: 'hailstorm', name: 'ЛЕДЯНОЙ ШТОРМ', code: 'HS-16',
+    description: 'Разбрасывает ледяные гранулы. Они скачут по склонам и достают цели в низинах.',
+    payload: [{ type: 'submunitions', stages: [{
+      count: 16, pattern: 'radial', speed: 10.4, lift: 5.4, spawnLift: 0.3,
+      bounce: { count: 2, restitution: 0.55, friction: 0.86, skin: 0.08 },
+      burstEffect: 'hail', projectileScale: 0.48, radiusScale: 0.8, trailColor: 0x9cdeff,
+    }] }],
+    terrain: { mode: 'none' }, damage: 3, radius: 2.45, craterRadius: 0, craterDepth: 0,
+    color: 0x79caff, scale: 0.92, score: { weight: 0.8 },
+  }),
+  chainreaction: lightRound({
+    id: 'chainreaction', name: 'ЦЕПНАЯ РЕАКЦИЯ', code: 'CR-7X',
+    description: 'После первого удара вызывает шесть разнесённых по времени взрывов вокруг места падения.',
+    payload: [{ type: 'scheduled-impacts', count: 6, radius: 8, interval: 0.16, jitter: 0.045 }],
+    terrain: { mode: 'none' }, damage: 9, radius: 3.85, craterRadius: 0, craterDepth: 0,
+    color: 0xffad71, scale: 1, score: { weight: 0.8 },
+  }),
+  pineapple: lightRound({
+    id: 'pineapple', name: 'АНАНАС', code: 'PA-9', trigger: 'proximity',
+    description: 'У живой цели раскрывается кольцом из девяти мелких зарядов. При ударе раскрывается даже вдали от цели.',
+    triggerOptions: { radius: 5, armTime: 0.16, acquire: 'opponents' },
+    payload: [{ type: 'submunitions', stages: [{
+      count: 9, pattern: 'radial', speed: 6.8, lift: 1.3, impactFallback: true, trailColor: 0xffeb86,
+    }] }],
+    terrain: { mode: 'none' }, damage: 7, radius: 2.85, craterRadius: 0, craterDepth: 0,
+    color: 0xf8cf67, scale: 0.95, score: { weight: 0.78 },
+  }),
+  crazyivan: lightRound({
+    id: 'crazyivan', name: 'БЕШЕНЫЙ ИВАН', code: 'CI-7', trigger: 'proximity',
+    description: 'Рядом с целью выпускает семь зарядов в непредсказуемых направлениях. Удар тоже раскрывает снаряд.',
+    triggerOptions: { radius: 6, armTime: 0.16, acquire: 'opponents' },
+    payload: [{ type: 'submunitions', stages: [{
+      count: 7, pattern: 'random', speed: 13.5, lift: 6.5, impactFallback: true, trailColor: 0xffaacf,
+    }] }],
+    terrain: { mode: 'none' }, damage: 8, radius: 3, craterRadius: 0, craterDepth: 0,
+    color: 0xf080ac, scale: 0.95, score: { weight: 0.8 },
+  }),
+  spider: lightRound({
+    id: 'spider', name: 'ПАУК', code: 'SP-8', trigger: 'proximity',
+    description: 'При сближении или ударе раскрывается веером из восьми осколков в сторону ближайшей цели.',
+    triggerOptions: { radius: 7, armTime: 0.16, acquire: 'opponents' },
+    payload: [{ type: 'submunitions', stages: [{
+      count: 8, pattern: 'target-fan', speed: 13, lift: 0.8, angle: 1.4,
+      impactFallback: true, trailColor: 0xbcf5ad,
+    }] }],
+    terrain: { mode: 'none' }, damage: 6, radius: 2.5, craterRadius: 0, craterDepth: 0,
+    color: 0x8fde9f, scale: 0.9, score: { weight: 0.76 },
+  }),
   magicwall: {
     id: 'magicwall', name: 'МАГИЧЕСКАЯ СТЕНА', code: 'MW-1', flight: 'ballistic', trigger: 'impact',
     description: 'Поднимает тонкую стену, которая перекрывает линию огня.',
@@ -650,6 +700,11 @@ export const AMMO_ORDER = Object.freeze([
   'cannonball',
   'tracer',
   'laser',
+  'hailstorm',
+  'chainreaction',
+  'pineapple',
+  'crazyivan',
+  'spider',
 ]);
 
 /** Everything that may show up in a hand. Grows with every new weapon. */
@@ -687,6 +742,11 @@ export const HAND_POOL = Object.freeze(
     'cannonball',
     'tracer',
     'laser',
+    'hailstorm',
+    'chainreaction',
+    'pineapple',
+    'crazyivan',
+    'spider',
   ].filter((id) => Object.prototype.hasOwnProperty.call(AMMO, id)),
 );
 
@@ -760,6 +820,7 @@ export function getStageAmmo(ammo, stageIndex = 0) {
       ...ammo.presentation,
       trailColor: stage.trailColor ?? ammo.presentation.trailColor,
       shellColor: stage.shellColor ?? ammo.presentation.shellColor,
+      projectileScale: stage.projectileScale ?? ammo.presentation.projectileScale,
     },
   });
 }

@@ -1,5 +1,5 @@
 import { BALLISTICS, TERRAIN, WORLD } from '../core/GameConfig.js';
-import { clamp } from '../core/MathUtils.js';
+import { clamp, mulberry32 } from '../core/MathUtils.js';
 import { payloadOf } from './WeaponSpec.js';
 import { planTankJump, previewTankJump } from './TankJump.js';
 
@@ -275,8 +275,7 @@ function reposition(state, point, offset = null) {
   state.previous.z = state.position.z;
 }
 
-function applyBounce(state, collision, ammo, context) {
-  const bounce = ammo.bounce;
+function applyBounce(state, collision, bounce, context) {
   if (!bounce || state.bounceLeft <= 0) return false;
   const skin = bounce.skin ?? BALLISTICS.bounce.skin;
   if (bounce.verticalSpeed != null) {
@@ -492,8 +491,38 @@ function targetEntry(from, to, target, radius, horizontal) {
   return t >= 0 && t <= 1 ? t : null;
 }
 
-function triggerEntry(state, runtime, trigger, tuning) {
+function opponentCenters({ context, ignoreTankId }) {
+  return context.tanks
+    .filter((tank) => tank && tank.alive !== false && tank.id !== ignoreTankId)
+    .map((tank) => tank.getDamageCenter());
+}
+
+function nearestOpponent(point, runtime) {
+  let best = null;
+  let bestDistance = Infinity;
+  for (const center of opponentCenters(runtime)) {
+    const distance = Math.hypot(center.x - point.x, center.y - point.y, center.z - point.z);
+    if (distance < bestDistance) {
+      best = center;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function triggerEntry(state, runtime, trigger, tuning, dt) {
   const { targetPoint } = runtime;
+  if (trigger === 'proximity' && tuning.acquire === 'opponents') {
+    if (state.triggered || state.time < (tuning.armTime ?? 0)) return null;
+    const armedAt = clamp(((tuning.armTime ?? 0) - (state.time - dt)) / dt, 0, 1);
+    const from = pointAt(state.previous, state.position, armedAt);
+    let earliest = null;
+    for (const center of opponentCenters(runtime)) {
+      const entry = targetEntry(from, state.position, center, tuning.radius, false);
+      if (entry !== null && (earliest === null || entry < earliest)) earliest = entry;
+    }
+    return earliest === null ? null : armedAt + (1 - armedAt) * earliest;
+  }
   if (state.time < (tuning.armTime ?? (trigger === 'apex' ? BALLISTICS.fragment.armTime : 0))) return null;
   if (trigger === 'apex') return state.velocity.y <= 0 ? 1 : null;
   if (!targetPoint || state.triggered) return null;
@@ -539,19 +568,22 @@ function flightStep(state, dt, runtime) {
 /** One fixed step, shared by the aiming simulation and live projectiles. */
 export function advanceProjectile(state, dt, runtime = {}) {
   const { context, ammo } = runtime;
-  const flight = ammo?.flight ?? 'ballistic';
   const stageIndex = state.stage ?? 0;
-  const stage = stageList(ammo)[stageIndex];
+  const stages = stageList(ammo);
+  const stage = stages[stageIndex];
+  const fragmentBounce = stages[stageIndex - 1]?.bounce;
+  const bounce = fragmentBounce ?? ammo?.bounce;
+  const flight = fragmentBounce ? 'skip' : ammo?.flight ?? 'ballistic';
   const trigger = stage?.trigger ?? (stageIndex === 0 || stage ? ammo?.trigger : 'impact') ?? 'impact';
   const tuning = stage?.trigger ? stage : (ammo?.triggerOptions ?? stage ?? {});
   const trace = Boolean(payloadOf(ammo, 'tracer'));
   const collision = flightStep(state, dt, runtime);
-  const t = triggerEntry(state, runtime, trigger, tuning);
+  const t = triggerEntry(state, runtime, trigger, tuning, dt);
   if (t !== null && (!collision || t < (collision.t ?? 1))) {
     const point = t === 1 ? { ...state.position } : pointAt(state.previous, state.position, t);
     if (stage) {
       reposition(state, point);
-      return { type: 'split', children: createStageStates(state, stage, stageIndex) };
+      return splitProjectile(state, stage, stageIndex, runtime);
     }
     if (tuning.beam) {
       const hit = castBeam(point, runtime.targetPoint, context, runtime.ignoreTankId);
@@ -574,10 +606,10 @@ export function advanceProjectile(state, dt, runtime = {}) {
     return { type: 'impact', collision: { ...collision, beam: { from: { ...state.previous } } } };
   }
   if (state.phase === PHASE.BALLISTIC && flight === 'skip' &&
-      ((collision.type === 'terrain' && !collision.wall) || (collision.type === 'tank' && ammo.bounce?.repeatImpact))) {
+      ((collision.type === 'terrain' && !collision.wall) || (collision.type === 'tank' && bounce?.repeatImpact))) {
     const impactVelocity = state.velocity;
-    if (applyBounce(state, collision, ammo, context)) {
-      const impact = ammo.bounce.repeatImpact ? { ...collision, continues: true, trace } : collision;
+    if (applyBounce(state, collision, bounce, context)) {
+      const impact = bounce.repeatImpact ? { ...collision, continues: true, trace } : collision;
       return { type: 'bounce', collision: impact, count: state.bounceLeft, impactVelocity };
     }
   }
@@ -587,16 +619,19 @@ export function advanceProjectile(state, dt, runtime = {}) {
       return { type: 'transition', collision, phase: state.phase };
     }
   }
-  if (stage && trigger === 'impact' && collision.type !== 'out') {
+  if (stage && (trigger === 'impact' || stage.impactFallback) && collision.type !== 'out') {
     reposition(state, collision.point);
-    return { type: 'split', children: createStageStates(state, stage, stageIndex) };
+    return splitProjectile(state, stage, stageIndex, runtime);
   }
+  const scheduled = stageIndex === 0 && collision.type !== 'out'
+    ? scheduleImpacts(state, collision, payloadOf(ammo, 'scheduled-impacts'), context.terrain)
+    : null;
   return { type: 'impact', collision: {
     ...collision,
     dud: stageIndex === 0 && trigger === 'apex' && Boolean(stage),
     trace,
     ...(trace ? { angleOffset: state.angleOffset } : {}),
-  } };
+  }, ...(scheduled ? { scheduled } : {}) };
 }
 
 /**
@@ -662,6 +697,60 @@ export function stageList(ammo) {
   return payloadOf(ammo, 'submunitions')?.stages ?? [];
 }
 
+// Derive the default seed from shot inputs or a raw projectile state, so previews
+// can be repeated in any order without consuming a shared RNG stream.
+function projectileSeed(position, velocity) {
+  let seed = 0x811c9dc5;
+  for (const vector of [position, velocity]) {
+    for (const axis of ['x', 'y', 'z']) seed = Math.imul(seed ^ Math.round(vector[axis] * 1024), 16777619);
+  }
+  return seed >>> 0;
+}
+
+function scheduleImpacts(state, collision, tuning, terrain) {
+  if (!tuning) return null;
+  const random = mulberry32((state.seed ?? projectileSeed(state.position, state.velocity)) ^ 0x848ad113);
+  const impacts = [];
+  let lastStep = 0;
+  for (let i = 1; i <= tuning.count; i += 1) {
+    const angle = random() * Math.PI * 2;
+    const radius = Math.sqrt(random()) * tuning.radius;
+    const x = collision.point.x + Math.cos(angle) * radius;
+    const z = collision.point.z + Math.sin(angle) * radius;
+    const delay = i * tuning.interval + (random() * 2 - 1) * tuning.jitter;
+    const delaySteps = Math.max(lastStep + 1, Math.round(delay / BALLISTICS.fixedStep));
+    lastStep = delaySteps;
+    if (!isPointInBounds({ x, z }, BALLISTICS.boundaryMargin)) continue;
+    impacts.push({ delaySteps, collision: {
+      type: 'terrain', scheduled: true,
+      point: { x, y: terrain.heightAt(x, z), z },
+      time: state.time + delaySteps * BALLISTICS.fixedStep,
+    } });
+  }
+  return impacts;
+}
+
+function splitProjectile(state, stage, stageIndex, runtime) {
+  const target = stage.pattern === 'target-fan' ? nearestOpponent(state.position, runtime) : null;
+  return { type: 'split', children: createStageStates(state, stage, stageIndex, target), burstEffect: stage.burstEffect };
+}
+
+function patternedVelocities(state, stage, target) {
+  const { velocity, position } = state;
+  const { count, speed, lift, pattern, angle = 0 } = stage;
+  const yaw = target ? Math.atan2(target.z - position.z, target.x - position.x) : Math.atan2(velocity.z, velocity.x);
+  const random = pattern === 'random'
+    ? mulberry32((state.seed ?? projectileSeed(position, velocity)) ^ 0x1079af34)
+    : null;
+  return Array.from({ length: count }, (_, i) => {
+    const offset = count > 1 ? i / (count - 1) - 0.5 : 0;
+    const heading = random ? random() * Math.PI * 2 : yaw + (pattern === 'target-fan' ? offset * angle : i * Math.PI * 2 / count);
+    const horizontal = speed * (random ? 0.38 + random() * 0.62 : 1);
+    const up = random ? (random() * 2 - 1) * lift : lift;
+    return { x: Math.cos(heading) * horizontal, y: up, z: Math.sin(heading) * horizontal };
+  });
+}
+
 export function createStageVelocities(baseVelocity, stage = {}) {
   const count = stage.count ?? BALLISTICS.fragment.count;
   const spread = stage.spread ?? BALLISTICS.fragment.spread;
@@ -712,10 +801,15 @@ function childState(parent, velocity, stageIndex, spawnLift = BALLISTICS.fragmen
   };
 }
 
-export function createStageStates(splitState, stage, parentStageIndex = 0) {
-  return createStageVelocities(splitState.velocity, stage).map((velocity) =>
-    childState(splitState, velocity, parentStageIndex + 1, stage.spawnLift),
-  );
+export function createStageStates(splitState, stage, parentStageIndex = 0, target = null) {
+  const velocities = stage.pattern
+    ? patternedVelocities(splitState, stage, target)
+    : createStageVelocities(splitState.velocity, stage);
+  return velocities.map((velocity) => {
+    const child = childState(splitState, velocity, parentStageIndex + 1, stage.spawnLift);
+    if (stage.bounce) child.bounceLeft = stage.bounce.count;
+    return child;
+  });
 }
 
 export function createBombletVelocities(baseVelocity, count = 5) {
@@ -790,6 +884,7 @@ export function runProjectilePhases(state, context, options = {}) {
       if (event.type === 'impact') {
         collision = event.collision;
         if (collision) recordImpact(collision);
+        for (const scheduled of event.scheduled ?? []) recordImpact(scheduled.collision);
         if (collect && collision?.point) {
           if (collision.beam && !state.ray) flat.push({ ...collision.beam.from });
           flat.push({ ...collision.point });
@@ -814,7 +909,7 @@ export function runProjectilePhases(state, context, options = {}) {
     collision,
     splitPoint: children ? { ...state.position } : null,
     children,
-    duration: state.time,
+    duration: collision ? Math.max(state.time, impacts.at(-1)?.time ?? 0) : state.time,
     steps,
     timedOut: !collision && !children,
   };
@@ -856,6 +951,7 @@ export function createShotLaunches(shot, ammo = shot.ammo) {
       ammo,
     });
     if (payloadOf(ammo, 'tracer')) state.angleOffset = offset * (pattern.elevationSpread ?? 0);
+    state.seed = shot.seed == null ? projectileSeed(state.position, state.velocity) : (shot.seed + index) >>> 0;
     if (ammo?.delivery === 'hitscan') {
       state.ray = { end: rayEnd(state.position, normalizeVector(aim), pattern.range ?? WORLD.maxX - WORLD.minX) };
     }

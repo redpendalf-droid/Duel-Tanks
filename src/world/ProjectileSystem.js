@@ -30,6 +30,7 @@ class Volley {
     this.prediction = prediction;
     this.done = false;
     this.pending = [];
+    this.scheduled = [];
     this.resolutions = [];
     this.elapsedSteps = 0;
     this.startedAt = performance.now();
@@ -42,7 +43,18 @@ class Volley {
 
   remove(projectile) {
     this.projectiles.delete(projectile);
-    if (this.projectiles.size === 0 && this.pending.length === 0) this.finish();
+    this.finishIfIdle();
+  }
+
+  finishIfIdle() {
+    if (!this.projectiles.size && !this.pending.length && !this.scheduled.length) this.finish();
+  }
+
+  resolveDueImpacts() {
+    while (this.scheduled.length && this.scheduled[0].step <= this.elapsedSteps) {
+      this.scheduled.shift().resolve();
+    }
+    this.finishIfIdle();
   }
 
   recordImpact(impact) {
@@ -231,11 +243,11 @@ class Projectile {
 
     if (this.tunnelPath) this.tunnelPath.push({ ...(event?.collision?.point ?? this.state.position) });
     if (event?.type === 'impact') {
-      this.impact(event.collision);
+      this.impact(event.collision, event.scheduled);
       return;
     }
     if (event?.type === 'split') {
-      this.split(event.children);
+      this.split(event.children, event.burstEffect);
       return;
     }
     if (event?.type === 'bounce') {
@@ -305,12 +317,16 @@ class Projectile {
     this.orientVisual();
   }
 
-  split(states) {
+  split(states, burstEffect) {
     if (!this.active) return;
     this.active = false;
     _position.set(this.state.position.x, this.state.position.y, this.state.position.z);
     const color = getStageAmmo(this.ammo, this.stage + 1).presentation.trailColor;
-    this.system.effects.airburst({ position: _position.clone(), color });
+    if (burstEffect === 'hail' && this.system.effects.hailBurst) {
+      this.system.effects.hailBurst({ position: _position.clone(), color });
+    } else {
+      this.system.effects.airburst({ position: _position.clone(), color });
+    }
     this.system.removeVisual(this.visual);
 
     for (const state of states) {
@@ -330,7 +346,7 @@ class Projectile {
     this.volley.remove(this);
   }
 
-  impact(collision) {
+  impact(collision, scheduled) {
     this.active = false;
     this.pushPathPoint(collision.point);
     const { effects } = this.system;
@@ -353,7 +369,22 @@ class Projectile {
       effects.trail?.(new THREE.Vector3(collision.point.x, collision.point.y, collision.point.z), presentation.trailColor, 1.4, 0.35);
     }
     this.system.removeVisual(this.visual);
-    this.queueImpact(collision, this.state.velocity);
+    if (scheduled?.length) {
+      const { elapsedSteps } = this.volley;
+      const velocity = { ...this.state.velocity };
+      const bounces = this.bounces;
+      this.volley.scheduled.push({ step: elapsedSteps, collision, resolve: () => this.resolveImpact(collision, velocity, bounces) });
+      for (const { delaySteps, collision: contact } of scheduled) {
+        this.volley.scheduled.push({
+          step: elapsedSteps + delaySteps,
+          collision: contact,
+          resolve: () => this.resolveImpact(contact, velocity, bounces),
+        });
+      }
+      this.volley.scheduled.sort((a, b) => a.step - b.step);
+    } else {
+      this.queueImpact(collision, this.state.velocity);
+    }
     this.volley.remove(this);
   }
 
@@ -530,9 +561,12 @@ export class ProjectileSystem {
           }
         }
       }
-      // Newly split fragments begin on the following tick. Resolve payloads
-      // once the entire volley has flown against the same collision board.
+      // Newly split fragments begin on the following tick. Ordinary payloads
+      // wait for the volley; scheduled bursts resolve on their own ticks.
       for (const projectile of [...this.projectiles]) projectile.step(fixed);
+      for (const volley of this.volleys) {
+        if (volley.scheduled.length) volley.resolveDueImpacts();
+      }
       this.projectiles = this.projectiles.filter((projectile) => projectile.active);
       this.volleys = this.volleys.filter((volley) => {
         if (volley.done) this.combat.activeVolleys.delete(volley);
@@ -557,11 +591,16 @@ export class ProjectileSystem {
         );
       }
     }
+    const scheduled = this.volleys.find((volley) => volley.scheduled.length)?.scheduled[0];
+    if (scheduled) {
+      const { x, y, z } = scheduled.collision.point;
+      return new THREE.Vector3(x, y, z);
+    }
     return null;
   }
 
   getActiveCount() {
-    return this.projectiles.length;
+    return this.projectiles.length + this.volleys.reduce((count, volley) => count + volley.scheduled.length, 0);
   }
 
   clear() {

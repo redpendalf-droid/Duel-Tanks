@@ -8,7 +8,7 @@ import { BALLISTICS } from '../core/GameConfig.js';
  * @property {'projectile'|'barrage'|'hitscan'|'self'} delivery
  * @property {'ballistic'|'straight'|'terrain-follow'|'guided'|'tunnel'|'skip'} flight
  * @property {'impact'|'apex'|'proximity'|'over-target'|'under-target'} trigger
- * @property {{radius?: number, armTime?: number, clearance?: number, verticalSpeed?: number, beam?: boolean}} [triggerOptions]
+ * @property {{radius?: number, armTime?: number, clearance?: number, verticalSpeed?: number, beam?: boolean, acquire?: 'opponents'}} [triggerOptions]
  * @property {{minElevation?: number}} [aim]
  * @property {{count?: number, interval?: number, elevationSpread?: number, azimuthSpread?: number, range?: number}} [launch]
  * @property {readonly object[]} payload
