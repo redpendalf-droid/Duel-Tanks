@@ -8,6 +8,66 @@ import { directionFromAngles } from '../../src/gameplay/Ballistics.js';
  * surface the real Terrain exposes: analytic queries, deformation and the
  * `revision` counter that caches key on.
  */
+/**
+ * Textures in this project are painted on a 2D canvas, which node does not
+ * have. A fake context is enough for `THREE.CanvasTexture`: it only stores the
+ * image until something renders it. Returns a restore function.
+ */
+export function installCanvasStub() {
+  if (typeof globalThis.document !== 'undefined') return () => {};
+  const context = {
+    fillStyle: null,
+    strokeStyle: null,
+    lineWidth: 1,
+    globalAlpha: 1,
+    createRadialGradient: () => ({ addColorStop() {} }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    fillRect() {},
+    clearRect() {},
+    strokeRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    fill() {},
+    stroke() {},
+    save() {},
+    restore() {},
+    translate() {},
+    putImageData() {},
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    createImageData: (width = 1, height = 1) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4),
+    }),
+  };
+  const createElement = (tag) => {
+    if (tag !== 'canvas') {
+      return {
+        style: {},
+        dataset: {},
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        addEventListener() {},
+        setAttribute() {},
+        appendChild() {},
+      };
+    }
+    return {
+      width: 0,
+      height: 0,
+      getContext: () => context,
+      toDataURL: () => 'data:image/png;base64,',
+    };
+  };
+  const previous = globalThis.document;
+  globalThis.document = { createElement, addEventListener() {}, removeEventListener() {}, body: createElement('div') };
+  return () => {
+    globalThis.document = previous;
+  };
+}
+
 export function createHeightfield({ ground = 4, ridge = 10, ridgeAt = 0, ridgeWidth = 14 } = {}) {
   const field = {
     revision: 0,
