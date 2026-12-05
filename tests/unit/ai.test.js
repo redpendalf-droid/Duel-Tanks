@@ -155,8 +155,9 @@ describe('AIController situation reading', () => {
   it('builds cover when trading fire is losing', () => {
     const even = ranking(makeWorld());
     const losing = ranking(makeWorld({ ownHealth: 24 }));
-    expect(losing[0].id).toBe('builder');
-    expect(even.findIndex((row) => row.id === 'builder')).toBeGreaterThan(3);
+    const coverRounds = ['builder', 'magicwall', 'dirtslinger'];
+    expect(coverRounds).toContain(losing[0].id);
+    expect(even.findIndex((row) => coverRounds.includes(row.id))).toBeGreaterThan(3);
   });
 
   it('spends a finisher round on a nearly dead target', () => {

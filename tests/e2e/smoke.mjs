@@ -399,7 +399,7 @@ async function run() {
     // Ammunition and aim can be prepared during manoeuvre; firing needs gunnery.
     await page.evaluate(() => {
       // Give the dud scenario a seeded hand that contains a cluster round.
-      window.__game.reseedHands(2);
+      window.__game.reseedHands(8);
       window.__TANK_GAME__.dealHands();
       window.__TANK_GAME__.setControls({ elevation: 10, power: 100, ammo: 'cluster' });
     });
@@ -685,9 +685,43 @@ async function run() {
       assert.ok(fired.craters > 0, `${id}: live impacts deform the terrain`);
     }
 
+    for (const id of ['dirtmover', 'mountainmover', 'piledriver', 'builder', 'magicwall', 'dirtslinger']) {
+      await page.evaluate(() => window.__TANK_GAME__.restart());
+      await page.locator(`[data-ammo="${id}"]`).click();
+      assert.equal(await page.locator('#ammo-description').textContent(), AMMO[id].description);
+      const before = await page.evaluate(() => {
+        const game = window.__game;
+        const api = window.__TANK_GAME__;
+        api.readyToFire();
+        for (let power = 48; power <= 67; power += 1) {
+          const { prediction } = api.setControls({ elevation: 52, power });
+          if (prediction.impacts[0]?.type !== 'terrain') continue;
+          return { impact: prediction.impacts[0], board: game.debugSnapshot().board.terrain };
+        }
+        return null;
+      });
+      assert.ok(before, `${id}: expected an impact on terrain`);
+      await page.click('#fire-button');
+      await advanceUntil(page, (game) => game.lastVolley?.owner === game.player);
+      const after = await page.evaluate(() => {
+        const game = window.__game;
+        return {
+          impact: game.debugSnapshot().lastVolley.impacts[0],
+          board: game.debugSnapshot().board.terrain,
+          effect: game.lastVolley.impacts[0].summary.terrainEffect,
+          dustVisible: game.world.effects.smokeSystem.particles.some((particle) => particle.active),
+        };
+      });
+      assert.deepEqual(after.impact.point, before.impact.point, `${id}: preview/live parity`);
+      assert.ok(after.board.revision > before.board.revision, `${id}: terrain changed`);
+      assert.equal(after.effect, AMMO[id].terrain.label);
+      assert.equal(await page.locator('#banner-title').textContent(), AMMO[id].terrain.label);
+      assert.ok(after.dustVisible, `${id}: impact dust`);
+    }
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and wave A.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–B.',
     );
   } finally {
     await browser?.close().catch(() => {});

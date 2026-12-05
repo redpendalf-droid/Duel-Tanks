@@ -22,6 +22,28 @@ function lightRound({ damage, radius, color, scale, ...spec }) {
   };
 }
 
+function terrainRound({ damage = 0, radius, color, role, ...spec }) {
+  return {
+    speedFactor: 1,
+    gravityScale: 1,
+    uses: 2,
+    craterDepth: 0,
+    score: { weight: 1 },
+    ...spec,
+    payload: [{ type: 'explosion', damage, radius }],
+    stats: { damage },
+    uiColor: `#${color.toString(16).padStart(6, '0')}`,
+    presentation: {
+      trailColor: color,
+      shellColor: color,
+      projectileScale: 1.1,
+      audioProfile: 'heavy',
+      trail: { sampleThreshold: 1.3, smokeEvery: 3, flashScale: 1, shakeScale: 0.17 },
+    },
+    ai: { role, cost: 0.1, preferWhen: role },
+  };
+}
+
 // Delivery, flight, trigger and payload are independent parts of each weapon.
 const SPECS = {
   standard: {
@@ -247,23 +269,42 @@ const SPECS = {
   /* Phase 5 weapons: builder, seeker, shrapnel, napalm, jumpjets     */
   /* ---------------------------------------------------------------- */
 
+  dirtmover: terrainRound({
+    id: 'dirtmover', name: 'ЗЕМЛЕРОЙ', code: 'DM-1',
+    description: 'Срезает грунт полосой по направлению полёта. Прочищает вход в окоп и убирает земляные валы.',
+    craterRadius: 3.6, craterDepth: 4.8, radius: 3, color: 0xcdaa76, role: 'trench',
+    terrain: { mode: 'crater', run: 10, flatBottom: 0.5, rim: false, label: 'ПРОРЕЗАНА ТРАНШЕЯ' },
+  }),
+  piledriver: terrainRound({
+    id: 'piledriver', name: 'СВАЕБОЙ', code: 'PD-1',
+    description: 'Выбивает глубокую яму с плоским дном. Танк проседает и теряет выгодную позицию, но получает мало урона.',
+    craterRadius: 5.2, craterDepth: 5.8, damage: 10, radius: 3.8, color: 0xdc9162, role: 'trench',
+    score: { weight: 0.7 },
+    terrain: { mode: 'crater', flatBottom: 0.52, rim: false, label: 'ВЫБИТА ГЛУБОКАЯ ЯМА' },
+  }),
+  dirtslinger: terrainRound({
+    id: 'dirtslinger', name: 'ЗЕМЛЕМЁТ', code: 'DS-1',
+    description: 'Насыпает два сходящихся вала. Цель у вершины может оказаться под завалом, а между валами остаётся проход.',
+    craterRadius: 3, radius: 3.5, color: 0xbe925b, role: 'cover',
+    terrain: { mode: 'raise', height: 6.6, radiusScale: 1, chevron: { run: 9, spread: 7 }, label: 'НАСЫПАН V-ОБРАЗНЫЙ ВАЛ' },
+  }),
   builder: {
     id: 'builder',
     flight: 'ballistic',
     trigger: 'impact',
     name: 'СТРОИТЕЛЬ',
     code: 'BD-2',
-    description: 'Насыпает грунт. Если грунт закрывает башню, танк теряет возможность стрелять.',
-    payload: [{ type: 'explosion', damage: 9, radius: 3.4 }],
+    description: 'Засыпает башню грунтом и блокирует выстрел. Насыпь можно убрать раскопкой или землеройным снарядом.',
+    payload: [{ type: 'explosion', damage: 0, radius: 3.4 }],
     craterRadius: 3.2,
     craterDepth: 0,
     speedFactor: 0.94,
     gravityScale: 1.02,
     uiColor: '#ffd9a8',
     uses: 3,
-    terrain: Object.freeze({ mode: 'raise', height: 5.6, radiusScale: 1.35 }),
-    score: { weight: 0.95 },
-    stats: Object.freeze({ damage: 9 }),
+    terrain: Object.freeze({ mode: 'raise', height: 6.8, radiusScale: 1.35, label: 'НАСЫПАН ЗАВАЛ' }),
+    score: { weight: 1 },
+    stats: Object.freeze({ damage: 0 }),
     presentation: {
       trailColor: 0xffd9a8,
       shellColor: 0xf0b878,
@@ -417,7 +458,7 @@ const SPECS = {
       trail: Object.freeze({ sampleThreshold: 1.3, smokeEvery: 3, flashScale: 1, shakeScale: 0.15 }),
     },
     ai: Object.freeze({ role: 'cover', cost: 0.1, preferWhen: 'cover' }),
-    terrain: Object.freeze({ mode: 'wall', height: 7 }), stats: Object.freeze({ damage: 0 }),
+    terrain: Object.freeze({ mode: 'wall', height: 7, label: 'ПОДНЯТА СТЕНА' }), stats: Object.freeze({ damage: 0 }),
   },
   mountainmover: {
     id: 'mountainmover', name: 'ГОРНЫЙ СРЕЗ', code: 'MM-1', flight: 'ballistic', trigger: 'impact',
@@ -433,7 +474,7 @@ const SPECS = {
       trail: Object.freeze({ sampleThreshold: 1.3, smokeEvery: 3, flashScale: 1, shakeScale: 0.15 }),
     },
     ai: Object.freeze({ role: 'trench', cost: 0.1, preferWhen: 'trench' }),
-    terrain: Object.freeze({ mode: 'clear' }), stats: Object.freeze({ damage: 0 }),
+    terrain: Object.freeze({ mode: 'clear', label: 'ГРУНТ РАСЧИЩЕН' }), stats: Object.freeze({ damage: 0 }),
   },
   jumpjets: {
     id: 'jumpjets',
@@ -489,6 +530,9 @@ export const AMMO_ORDER = Object.freeze([
   'tommygun',
   'scattershot',
   'firecracker',
+  'dirtmover',
+  'piledriver',
+  'dirtslinger',
 ]);
 
 /** Everything that may show up in a hand. Grows with every new weapon. */
@@ -510,6 +554,11 @@ export const HAND_POOL = Object.freeze(
     'tommygun',
     'scattershot',
     'firecracker',
+    'dirtmover',
+    'piledriver',
+    'dirtslinger',
+    'magicwall',
+    'mountainmover',
   ].filter((id) => Object.prototype.hasOwnProperty.call(AMMO, id)),
 );
 

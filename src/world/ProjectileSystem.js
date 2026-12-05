@@ -361,6 +361,7 @@ class Projectile {
       directTankId: collision.tankId ?? null,
       underground: collision.underground === true,
       tunnelPath: this.tunnelPath,
+      impactVelocity: this.state.velocity,
     }) : { totalDamage: 0, hits: [], destroyed: [], crater: false, dud: impact.dud };
     this.volley.recordImpact(impact);
   }

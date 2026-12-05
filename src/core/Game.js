@@ -779,6 +779,11 @@ export class Game {
           playerShot ? 'success' : 'danger',
           TURN.hitBannerDuration,
         );
+      } else if (result.impacts.some((impact) => impact.summary?.terrainEffect)) {
+        const impact = result.impacts.find((entry) => entry.summary?.terrainEffect);
+        this.hud.showBanner(
+          'РЕЛЬЕФ', impact.summary.terrainEffect, impact.summary.ammo.name, 'neutral', TURN.hitBannerDuration,
+        );
       } else {
         const dud = result.impacts.some((impact) => impact.dud);
         const expired = result.impacts.some((impact) => impact.type === 'expired');

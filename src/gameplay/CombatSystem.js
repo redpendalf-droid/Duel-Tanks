@@ -111,6 +111,7 @@ export class CombatSystem {
     directTankId = null,
     underground = false,
     tunnelPath = null,
+    impactVelocity = null,
   }) {
     const blastPoint = new THREE.Vector3(position.x, position.y, position.z);
     _blastCenter.copy(blastPoint);
@@ -120,15 +121,18 @@ export class CombatSystem {
     const { damage: baseDamage, radius } = payloadOf(ammo, 'explosion');
     const normal = impactType === 'terrain' ? this.terrain.normalAt(blastPoint.x, blastPoint.z) : null;
 
-    // A shell edits the heightfield according to its own catalog entry:
-    // `crater` digs, `raise` piles earth up, `none` leaves the ground alone.
-    const terrainMode = ammo.terrain?.mode ?? 'crater';
+    const deformation = ammo.terrain ?? {};
+    const terrainMode = deformation.mode ?? 'crater';
+    const speed = Math.hypot(impactVelocity?.x ?? 0, impactVelocity?.z ?? 0);
+    const heading = speed > 0
+      ? { x: impactVelocity.x / speed, z: impactVelocity.z / speed }
+      : { x: ownerTank?.facingSign ?? 1, z: 0 };
     let crater = false;
     if (isPointInBounds(blastPoint, COMBAT.deformationMargin) && terrainMode !== 'none') {
       if (terrainMode === 'raise') {
-        const moundRadius = ammo.craterRadius * (ammo.terrain.radiusScale ?? COMBAT.defaultMoundRadiusScale) * craterStrength;
-        const moundHeight = ammo.terrain.height * craterStrength;
-        const mound = this.terrain.addMound(blastPoint, moundRadius, moundHeight);
+        const moundRadius = ammo.craterRadius * (deformation.radiusScale ?? COMBAT.defaultMoundRadiusScale) * craterStrength;
+        const moundHeight = deformation.height * craterStrength;
+        const mound = this.terrain.addMound(blastPoint, moundRadius, moundHeight, { chevron: deformation.chevron, heading });
         crater = true;
         this.bus.emit('terrain:raised', {
           position: blastPoint.clone(),
@@ -147,6 +151,7 @@ export class CombatSystem {
           blastPoint,
           ammo.craterRadius * craterStrength,
           ammo.craterDepth * craterStrength,
+          { run: deformation.run, flatBottom: deformation.flatBottom, rim: deformation.rim, heading },
         );
         crater = true;
         this.bus.emit('terrain:crater', {
@@ -158,20 +163,26 @@ export class CombatSystem {
 
     const destroyedProps = this.scenery?.onExplosion(blastPoint, ammo.craterRadius * COMBAT.propBlastRadiusScale) ?? 0;
 
-    this.effects.explosion({
-      position: blastPoint,
-      radius,
-      color: ammo.presentation.trailColor,
-      impactType,
-      normal,
-      intensity: clamp(radius / 5.2, 0.6, 1.55),
-    });
+    const terrainEffect = crater ? deformation.label : null;
+    if (terrainEffect && this.effects.earthBurst) {
+      this.effects.earthBurst({ position: blastPoint, radius, color: ammo.presentation.trailColor });
+    } else {
+      this.effects.explosion({
+        position: blastPoint,
+        radius,
+        color: ammo.presentation.trailColor,
+        impactType,
+        normal,
+        intensity: clamp(radius / 5.2, 0.6, 1.55),
+      });
+    }
 
     const summary = {
       totalDamage: 0,
       hits: [],
       destroyed: [],
       crater,
+      terrainEffect,
       destroyedProps,
       ammo,
       owner: ownerTank,

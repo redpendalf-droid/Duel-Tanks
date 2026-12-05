@@ -269,7 +269,7 @@ export const AI = Object.freeze({
     ridgeShoulder: 0.22, dugInRidge: 1.4,
     effectReach: 18, outOfReach: -3,
     cover: Object.freeze({
-      ownArmourThreshold: 0.5, urgencyRange: 0.25, damageScale: 30, minDamageFactor: 0.25,
+      ownArmourThreshold: 0.5, urgencyRange: 0.25, minPlacementFactor: 0.25,
       baseValue: 12, urgencyBonus: 60, ridgeThreshold: 1.6, ridgePenalty: 3,
     }),
     trench: Object.freeze({ dugInBonus: 5.5, openBonus: 1.2, blockedBonus: 2.5 }),

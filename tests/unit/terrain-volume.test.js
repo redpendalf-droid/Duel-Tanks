@@ -82,6 +82,49 @@ describe('Terrain 2.0 board', () => {
     expect(tank.canFire).toBe(true);
   });
 
+  it('cuts a trench along the horizontal impact velocity and removes a tank-sized mound', () => {
+    const { terrain, tank, combat } = createBoard();
+    terrain.bury(tank);
+    tank.settle(0, true);
+    expect(tank.buried).toBe(true);
+    const before = terrain.heightAt(0, 7);
+    const beside = terrain.heightAt(7, 0);
+    const behind = terrain.heightAt(0, -7);
+    const result = combat.resolveExplosion({
+      position: point(0, terrain.heightAt(0, 0)), ammo: AMMO.dirtmover, impactVelocity: point(0, -8, 25),
+    });
+    tank.settle(0, true);
+    expect(result.totalDamage).toBe(0);
+    expect(tank.canFire).toBe(true);
+    expect(terrain.heightAt(0, 7)).toBeLessThan(before - 3);
+    expect(terrain.heightAt(7, 0)).toBe(beside);
+    expect(terrain.heightAt(0, -7)).toBe(behind);
+  });
+
+  it('sinks a tank into the Pile Driver pit with a small direct hit', () => {
+    const { terrain, tank, combat } = createBoard();
+    const initialY = tank.baseY;
+    const result = combat.resolveExplosion({ position: point(0, 8), ammo: AMMO.piledriver, directTankId: tank.id });
+    tank.settle(0, true);
+    expect(tank.baseY).toBeLessThan(initialY - 4);
+    expect(tank.buried).toBe(false);
+    expect(terrain.heightAt(0, 0)).toBeCloseTo(terrain.heightAt(1.5, 0), 1);
+    expect(terrain.heightAt(7, 0)).toBe(8);
+    expect(result.totalDamage).toBeGreaterThan(0);
+    expect(result.totalDamage).toBeLessThan(15);
+  });
+
+  it('raises both arms of Dirt Slinger around an open centre and buries the tank at the vertex', () => {
+    const { terrain, tank, combat } = createBoard();
+    const result = combat.resolveExplosion({ position: point(0, 8), ammo: AMMO.dirtslinger });
+    tank.settle(0, true);
+    expect(result.totalDamage).toBe(0);
+    expect(tank.buried).toBe(true);
+    expect(terrain.heightAt(9, 7)).toBeGreaterThan(12);
+    expect(terrain.heightAt(9, -7)).toBeGreaterThan(12);
+    expect(terrain.heightAt(9, 0)).toBe(8);
+  });
+
   it('excavates as a turn action and resolves with no shot or ammo consumed', () => {
     const { terrain, tank } = createBoard();
     terrain.bury(tank);

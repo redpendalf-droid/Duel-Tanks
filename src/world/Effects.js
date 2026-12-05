@@ -317,6 +317,25 @@ export class Effects {
     this.addLight(position, color, 18, 20, 0.25);
   }
 
+  earthBurst({ position, radius, color }) {
+    for (let i = 0; i < 20; i += 1) {
+      const angle = i * Math.PI * 2 / 20;
+      const distance = Math.random() * radius;
+      const x = position.x + Math.cos(angle) * distance;
+      const z = position.z + Math.sin(angle) * distance;
+      const y = this.terrain.heightAt(x, z);
+      this.addSmokePuff({
+        position: new THREE.Vector3(x, y + 0.3, z),
+        velocity: new THREE.Vector3(Math.cos(angle) * 2, 2 + Math.random() * 3, Math.sin(angle) * 2),
+        size: 0.9,
+        endSize: 2.6,
+        life: 0.9 + Math.random() * 0.7,
+        color,
+        opacity: 0.42,
+      });
+    }
+  }
+
   explosion({
     position,
     radius = 5,

@@ -131,8 +131,8 @@ export class AIController {
         // is steep, while throwing dirt at a hull we cannot reach is a waste.
         if (!reaches) return outOfReach;
         const desperate = clamp((cover.ownArmourThreshold - ownRatio) / cover.urgencyRange, 0, 1);
-        const damageFactor = clamp(candidate.damage / cover.damageScale, cover.minDamageFactor, 1);
-        const value = cover.baseValue * damageFactor + desperate * cover.urgencyBonus;
+        const placement = clamp(1 - candidate.closestDistance / effectReach, cover.minPlacementFactor, 1);
+        const value = cover.baseValue * placement + desperate * cover.urgencyBonus;
         return value - (ridgeHeight > cover.ridgeThreshold ? cover.ridgePenalty : 0);
       }
       case 'trench':

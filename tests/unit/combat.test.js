@@ -126,6 +126,7 @@ describe('CombatSystem explosion resolution', () => {
       expect.anything(),
       AMMO.standard.craterRadius,
       AMMO.standard.craterDepth,
+      expect.objectContaining({ heading: { x: 1, z: 0 } }),
     );
     expect(effects.explosion).toHaveBeenCalledTimes(1);
     expect(scenery.onExplosion).toHaveBeenCalledTimes(1);

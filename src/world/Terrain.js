@@ -695,14 +695,16 @@ export class Terrain {
    * Carves a crater, adds a scorched rim and marks nearby vertices dirty.
    * Returns the world-space crater centre on the surface.
    */
-  carveCrater(point, radius, depth) {
+  carveCrater(point, radius, depth, { run = 0, heading = { x: 1, z: 0 }, flatBottom = 0, rim = true } = {}) {
     const safeRadius = Math.max(TERRAIN.minDeformationRadius, radius);
     const profile = TERRAIN.crater;
     const scorchRadius = safeRadius * profile.scorchRadiusScale;
-    const minX = point.x - scorchRadius;
-    const maxX = point.x + scorchRadius;
-    const minZ = point.z - scorchRadius;
-    const maxZ = point.z + scorchRadius;
+    const endX = point.x + heading.x * run;
+    const endZ = point.z + heading.z * run;
+    const minX = Math.min(point.x, endX) - scorchRadius;
+    const maxX = Math.max(point.x, endX) + scorchRadius;
+    const minZ = Math.min(point.z, endZ) - scorchRadius;
+    const maxZ = Math.max(point.z, endZ) + scorchRadius;
 
     const ixStart = clamp(Math.floor((minX - WORLD.minX) / this.cellX), 0, this.verticesX - 1);
     const ixEnd = clamp(Math.ceil((maxX - WORLD.minX) / this.cellX), 0, this.verticesX - 1);
@@ -714,17 +716,20 @@ export class Terrain {
         const index = this.getVertexIndex(ix, iz);
         const x = WORLD.minX + ix * this.cellX;
         const z = WORLD.minZ + iz * this.cellZ;
-        const distance = Math.hypot(x - point.x, z - point.z);
+        const along = clamp((x - point.x) * heading.x + (z - point.z) * heading.z, 0, run);
+        const distance = Math.hypot(x - point.x - heading.x * along, z - point.z - heading.z * along);
 
         if (distance < safeRadius) {
-          const falloff = Math.pow(1 - distance / safeRadius, profile.falloff);
+          const cut = flatBottom > 0
+            ? 1 - smoothstep(safeRadius * flatBottom, safeRadius, distance)
+            : Math.pow(1 - distance / safeRadius, profile.falloff);
           const offset = (distance - safeRadius * profile.innerRimCenter) / (safeRadius * profile.innerRimWidth);
-          const rim = Math.exp(-Math.pow(offset, 2)) * depth * profile.innerRimHeight;
-          this.heights[index] = Math.max(TERRAIN.floor, this.heights[index] - depth * falloff + rim);
-        } else if (distance < safeRadius * profile.outerRimRadius) {
+          const raisedRim = rim ? Math.exp(-Math.pow(offset, 2)) * depth * profile.innerRimHeight : 0;
+          this.heights[index] = Math.max(TERRAIN.floor, this.heights[index] - depth * cut + raisedRim);
+          if (!rim) this.built[index] *= 1 - cut;
+        } else if (rim && distance < safeRadius * profile.outerRimRadius) {
           const offset = (distance - safeRadius * profile.outerRimCenter) / (safeRadius * profile.outerRimWidth);
-          const rim = Math.exp(-Math.pow(offset, 2)) * depth * profile.outerRimHeight;
-          this.heights[index] += rim;
+          this.heights[index] += Math.exp(-Math.pow(offset, 2)) * depth * profile.outerRimHeight;
         }
 
         if (distance < scorchRadius) {
@@ -766,14 +771,26 @@ export class Terrain {
    * bumps `moundCount` instead of `craterCount` (craters are counted by the
    * stats panel and by the e2e checks).
    */
-  addMound(point, radius, height, { material = 1 } = {}) {
+  addMound(point, radius, height, { material = 1, chevron, heading = { x: 1, z: 0 } } = {}) {
     const safeRadius = Math.max(TERRAIN.minDeformationRadius, radius);
     const profile = TERRAIN.mound;
     const skirtRadius = safeRadius * profile.skirtRadiusScale;
-    const minX = point.x - skirtRadius;
-    const maxX = point.x + skirtRadius;
-    const minZ = point.z - skirtRadius;
-    const maxZ = point.z + skirtRadius;
+    const reach = skirtRadius + (chevron ? Math.hypot(chevron.run, chevron.spread) : 0);
+    const minX = point.x - reach;
+    const maxX = point.x + reach;
+    const minZ = point.z - reach;
+    const maxZ = point.z + reach;
+    const distanceToShape = (x, z) => {
+      const dx = x - point.x;
+      const dz = z - point.z;
+      if (!chevron) return Math.hypot(dx, dz);
+      // Reflect across the heading to use the same segment for both arms.
+      const forward = dx * heading.x + dz * heading.z;
+      const lateral = Math.abs(-dx * heading.z + dz * heading.x);
+      const { run, spread } = chevron;
+      const t = clamp((forward * run + lateral * spread) / (run ** 2 + spread ** 2), 0, 1);
+      return Math.hypot(forward - run * t, lateral - spread * t);
+    };
 
     const ixStart = clamp(Math.floor((minX - WORLD.minX) / this.cellX), 0, this.verticesX - 1);
     const ixEnd = clamp(Math.ceil((maxX - WORLD.minX) / this.cellX), 0, this.verticesX - 1);
@@ -783,7 +800,7 @@ export class Terrain {
     const affectedVoids = [];
     for (const [key, intervals] of this.volume?.columns ?? []) {
       const cell = this.volume.center(...key.split(',').map(Number));
-      if (Math.hypot(cell.x - point.x, cell.z - point.z) >= skirtRadius) continue;
+      if (distanceToShape(cell.x, cell.z) >= skirtRadius) continue;
       affectedVoids.push({ key, intervals, cell, before: this.heightAt(cell.x, cell.z) });
     }
     let raised = 0;
@@ -792,7 +809,7 @@ export class Terrain {
         const index = this.getVertexIndex(ix, iz);
         const x = WORLD.minX + ix * this.cellX;
         const z = WORLD.minZ + iz * this.cellZ;
-        const distance = Math.hypot(x - point.x, z - point.z);
+        const distance = distanceToShape(x, z);
         const before = this.heights[index];
 
         if (distance < safeRadius) {
