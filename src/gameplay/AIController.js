@@ -28,9 +28,17 @@ const now = () => performance.now();
  * Every pass is time budgeted, and `resumePlanning()` continues an unfinished
  * search on later frames; simulation results are memoised by
  * (round, angles, power, terrain revision, target hull).
+ *
+ * The only randomness it draws is the human-like aim error, and it comes from
+ * `random`. Hand it a seeded stream and a whole match replays bit for bit,
+ * which is what the balance simulator relies on.
  */
 export class AIController {
-  constructor({ shooter, target, terrain, combat, hazards, tanks, difficulty = AI.defaultDifficulty }) {
+  constructor({
+    shooter, target, terrain, combat, hazards, tanks,
+    difficulty = AI.defaultDifficulty,
+    random = Math.random,
+  }) {
     this.shooter = shooter;
     this.target = target;
     this.terrain = terrain;
@@ -38,6 +46,7 @@ export class AIController {
     this.tanks = tanks;
     this.boardEvaluator = new BoardEvaluator({ terrain, combat, hazards, target });
     this.difficulty = difficulty;
+    this.random = random;
     this.missStreak = 0;
     this.lastPlan = null;
     this.thinking = false;
@@ -714,17 +723,17 @@ export class AIController {
 
     const aimError = situation.tactical && (best.tactic || (situation.scored && situation.remaining <= 1)) ? 0 : 1;
     const elevation = clamp(
-      best.elevation + aimError * gaussianRandom() * angleSigma,
+      best.elevation + aimError * gaussianRandom(this.random) * angleSigma,
       minAimElevation(best.ammo),
       BALLISTICS.maxElevation,
     );
     const power = clamp(
-      best.power + aimError * gaussianRandom() * powerSigma,
+      best.power + aimError * gaussianRandom(this.random) * powerSigma,
       BALLISTICS.minPower,
       BALLISTICS.maxPower,
     );
     const azimuth = clamp(
-      best.azimuth + aimError * gaussianRandom() * azimuthSigma,
+      best.azimuth + aimError * gaussianRandom(this.random) * azimuthSigma,
       BALLISTICS.minAzimuth,
       BALLISTICS.maxAzimuth,
     );

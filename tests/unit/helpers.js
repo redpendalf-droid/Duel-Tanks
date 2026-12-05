@@ -124,6 +124,9 @@ export function createTank({
   health = null,
   maxHealth = 120,
   inventory = { standard: Infinity },
+  // The real hull carries a facing axis and a turret that turns with it; a
+  // stand-in that ignored it would aim every eastern crew at the map edge.
+  facingSign = 1,
 } = {}) {
   const armour = maxHealth;
   const hitPoints = health ?? armour;
@@ -133,6 +136,7 @@ export function createTank({
     x,
     z,
     baseY,
+    facingSign,
     health: hitPoints,
     maxHealth: armour,
     inventory,
@@ -173,10 +177,11 @@ export function createTank({
     },
     /** Muzzle start point, mirroring Tank.getMuzzleState closely enough for AI tests. */
     getMuzzleState() {
-      // directionFromAngles owns the degree->radian conversion.
+      // directionFromAngles owns the degree->radian conversion; the facing axis
+      // decides the sign exactly as the rendered turret does.
       return {
         origin: { x: this.x, y: this.baseY + height + 0.6, z: this.z },
-        direction: directionFromAngles(this.aim.elevation, this.aim.azimuth, 1),
+        direction: directionFromAngles(this.aim.elevation, this.aim.azimuth, this.facingSign),
       };
     },
 

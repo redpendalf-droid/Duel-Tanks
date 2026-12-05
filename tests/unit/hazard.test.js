@@ -1,7 +1,7 @@
 import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { WORLD } from '../../src/core/GameConfig.js';
+import { COMBAT, WORLD } from '../../src/core/GameConfig.js';
 import { scoreHit } from '../../src/gameplay/BattleRules.js';
 import { getAmmo } from '../../src/gameplay/AmmoCatalog.js';
 import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
@@ -48,9 +48,9 @@ describe('HazardSystem', () => {
     const { tanks, hazards } = createHarness();
     const summary = hazards.tickTurn();
     expect(summary.totalDamage).toBeGreaterThan(0);
-    expect(tanks[0].health).toBe(120 - summary.totalDamage);
+    expect(tanks[0].health).toBe(COMBAT.maxHealth - summary.totalDamage);
     // The far hull is untouched: a zone is a place, not a global effect.
-    expect(tanks[1].health).toBe(120);
+    expect(tanks[1].health).toBe(COMBAT.maxHealth);
   });
 
   it('is declaration-driven: the catalog decides life, bite and radius', () => {
@@ -80,7 +80,7 @@ describe('HazardSystem', () => {
     // Three ticks, the same bite each time.
     expect(bites[0]).toBe(bites[1]);
     expect(bites[1]).toBe(bites[2]);
-    expect(tanks[0].health).toBe(120 - bites[0] * 3);
+    expect(tanks[0].health).toBe(COMBAT.maxHealth - bites[0] * 3);
   });
 
   it('reports the zone lifecycle on the bus', () => {
@@ -197,7 +197,7 @@ describe('downhill hazard spread', () => {
     expect(hits[0]).toMatchObject({ tank: target, owner, amount: expected });
     expect(scoreHit(hits[0], hits[0].ammo)).toBeGreaterThan(0);
     expect(scoreHit(hits[1], hits[1].ammo)).toBeLessThan(0);
-    expect(tanks.map((tank) => tank.health)).toEqual([120, 120]);
+    expect(tanks.map((tank) => tank.health)).toEqual([COMBAT.maxHealth, COMBAT.maxHealth]);
   });
 
   it('drapes the same cells over terrain revisions and releases the overlay on expiry', () => {

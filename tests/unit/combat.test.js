@@ -1,17 +1,18 @@
 import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
+import { COMBAT } from '../../src/core/GameConfig.js';
 import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
 import { AMMO } from '../../src/gameplay/AmmoCatalog.js';
 import { EventBus } from '../../src/core/EventBus.js';
 
-function makeTank({ id = 'target', x = 0, z = 0, health = 120 } = {}) {
+function makeTank({ id = 'target', x = 0, z = 0, health = COMBAT.maxHealth } = {}) {
   return {
     id,
     x,
     z,
     health,
-    maxHealth: 120,
+    maxHealth: COMBAT.maxHealth,
     alive: true,
     parts: { groups: ['hull', 'turret', 'gun'] },
     getDamageCenter() {
@@ -168,6 +169,6 @@ describe('CombatSystem explosion resolution', () => {
     });
     expect(summary.totalDamage).toBe(0);
     expect(summary.hits).toHaveLength(0);
-    expect(far.health).toBe(120);
+    expect(far.health).toBe(COMBAT.maxHealth);
   });
 });

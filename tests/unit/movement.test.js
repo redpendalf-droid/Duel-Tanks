@@ -31,7 +31,7 @@ function profileTerrain() {
   return terrain;
 }
 
-function makeTank(terrain, { x = -40, z = 0, facingSign = 1, moveSteps = MOVE.stepsPerRound, opponents = [] } = {}) {
+function makeTank(terrain, { x = -WORLD.tankX, z = 0, facingSign = 1, moveSteps = MOVE.stepsPerRound, opponents = [] } = {}) {
   return { x, z, facingSign, moveSteps, isMoving: false, terrain, opponents };
 }
 
@@ -51,9 +51,9 @@ function walk(tank, direction, steps = MOVE.stepsPerRound) {
 
 describe('stepTarget', () => {
   it('walks toward the enemy when asked to go forward', () => {
-    expect(stepTarget({ x: -40, z: 0, direction: 1, facingSign: 1 })).toEqual({ x: -40 + MOVE.stepDistance, z: 0 });
-    expect(stepTarget({ x: 40, z: 0, direction: 1, facingSign: -1 })).toEqual({ x: 40 - MOVE.stepDistance, z: 0 });
-    expect(stepTarget({ x: -40, z: 0, direction: -1, facingSign: 1 })).toEqual({ x: -40 - MOVE.stepDistance, z: 0 });
+    expect(stepTarget({ x: -WORLD.tankX, z: 0, direction: 1, facingSign: 1 })).toEqual({ x: -WORLD.tankX + MOVE.stepDistance, z: 0 });
+    expect(stepTarget({ x: WORLD.tankX, z: 0, direction: 1, facingSign: -1 })).toEqual({ x: WORLD.tankX - MOVE.stepDistance, z: 0 });
+    expect(stepTarget({ x: -WORLD.tankX, z: 0, direction: -1, facingSign: 1 })).toEqual({ x: -WORLD.tankX - MOVE.stepDistance, z: 0 });
   });
 
   it('never changes the lateral offset', () => {
@@ -94,15 +94,15 @@ describe('canStepTo', () => {
 
   it('refuses to close in on the enemy hull', () => {
     const opponents = [{ x: WORLD.tankX, z: 0, alive: true }];
-    const from = { x: -40, z: 0 };
-    const to = { x: -40 + MOVE.stepDistance, z: 0 };
+    const from = { x: -WORLD.tankX, z: 0 };
+    const to = { x: -WORLD.tankX + MOVE.stepDistance, z: 0 };
     expect(canStepTo({ terrain, from, to, opponents: [{ x: to.x, z: 0, alive: true }] })).toBe(false);
     expect(canStepTo({ terrain, from, to, opponents })).toBe(true);
   });
 
   it('ignores destroyed hulls and tanks without a position', () => {
-    const from = { x: -40, z: 0 };
-    const to = { x: -40 + MOVE.stepDistance, z: 0 };
+    const from = { x: -WORLD.tankX, z: 0 };
+    const to = { x: -WORLD.tankX + MOVE.stepDistance, z: 0 };
     expect(canStepTo({ terrain, from, to, opponents: [{ x: to.x, z: 0, alive: false }] })).toBe(true);
     expect(canStepTo({ terrain, from, to, opponents: [null, {}] })).toBe(true);
   });
@@ -145,7 +145,7 @@ describe('step budget', () => {
     const tank = makeTank(terrain);
     expect(stepOptions(tank)).toEqual({ backward: false, forward: true });
     expect(walk(tank, -1, MOVE.stepsPerRound)).toBe(0);
-    expect(tank.x).toBe(-40);
+    expect(tank.x).toBe(-WORLD.tankX);
     expect(tank.moveSteps).toBe(MOVE.stepsPerRound);
   });
 
@@ -153,7 +153,7 @@ describe('step budget', () => {
     const tank = makeTank(terrain);
     const moved = walk(tank, 1, MOVE.stepsPerRound);
     expect(moved).toBeGreaterThanOrEqual(3);
-    expect(tank.x).toBeGreaterThan(-40 + MOVE.stepDistance * 2);
+    expect(tank.x).toBeGreaterThan(-WORLD.tankX + MOVE.stepDistance * 2);
     expect(tank.x).toBeLessThan(0);
     expect(tank.moveSteps).toBe(MOVE.stepsPerRound - moved);
   });

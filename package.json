@@ -12,6 +12,8 @@
     "test:unit": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "node tests/e2e/smoke.mjs",
+    "sim": "node tools/simulate.mjs",
+    "sim:matrix": "node tools/simulate.mjs --all --matches 8",
     "verify": "pnpm test && pnpm build && pnpm test:e2e"
   },
   "engines": {

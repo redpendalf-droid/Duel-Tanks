@@ -787,14 +787,41 @@ export function createDraft(rng) {
   return { candidates: shuffledPool(rng, pool).slice(0, SHOP.candidates), player: [], enemy: [], picksPerSide: SHOP.picksPerSide };
 }
 
+/**
+ * What a commander expects from a round while the shop is open: its damage,
+ * weighted by the points multiplier the rules pay for it. Rounds that only move
+ * ground score nothing, so they rank last and are taken when nothing better is
+ * left on the table.
+ */
+export function draftValue(id) {
+  const ammo = AMMO[id];
+  if (!ammo) return 0;
+  return (ammo.stats?.damage ?? 0) * (ammo.score?.weight ?? 1);
+}
+
+/** The strongest round still on the table, ties broken by seeded shop order. */
+export function bestDraftPick(draft, skip = null) {
+  let best = null;
+  let bestValue = -1;
+  for (const id of draft.candidates) {
+    if (id === skip || draft.player.includes(id) || draft.enemy.includes(id)) continue;
+    const value = draftValue(id);
+    if (value > bestValue) {
+      best = id;
+      bestValue = value;
+    }
+  }
+  return best;
+}
+
 /** Complete one round of the draft, with the player taking the first pick. */
 export function pickDraftRound(draft, id) {
   if (!draft || draft.player.length >= draft.picksPerSide) return false;
   const claimed = new Set([...draft.player, ...draft.enemy]);
   if (!draft.candidates.includes(id) || claimed.has(id)) return false;
-  const available = draft.candidates.filter((candidate) => candidate !== id && !claimed.has(candidate));
-  // Prefer rounds that score, breaking ties by seeded shop order.
-  const opponentPick = available.find((candidate) => AMMO[candidate].stats.damage > 0) ?? available[0];
+  // The opponent takes the strongest round it can still get, exactly as the
+  // player does: a shop where only one side drafts well is not a fair match.
+  const opponentPick = bestDraftPick(draft, id);
   if (!opponentPick) return false;
   draft.player.push(id);
   draft.enemy.push(opponentPick);

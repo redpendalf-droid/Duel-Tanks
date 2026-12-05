@@ -1,7 +1,7 @@
 import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AI, BALLISTICS, MODES, TERRAIN, WORLD } from '../../src/core/GameConfig.js';
+import { AI, BALLISTICS, COMBAT, MODES, TERRAIN, WORLD } from '../../src/core/GameConfig.js';
 import { AMMO_ORDER, getAmmo, powerToSpeed } from '../../src/gameplay/AmmoCatalog.js';
 import { AIController } from '../../src/gameplay/AIController.js';
 import { directionFromAngles, simulateShot } from '../../src/gameplay/Ballistics.js';
@@ -41,7 +41,7 @@ function fullInventory() {
  * the browser smoke test used to cover, and the only place where a full match
  * runs on one ballistics path.
  */
-function createBattle({ mode = 'duel', armour = 120 } = {}) {
+function createBattle({ mode = 'duel', armour = COMBAT.maxHealth } = {}) {
   const scene = new THREE.Scene();
   const terrain = new Terrain(scene, {});
   const player = createTank({
@@ -51,6 +51,7 @@ function createBattle({ mode = 'duel', armour = 120 } = {}) {
     inventory: fullInventory(),
     groups: ['hull', 'turret'],
     maxHealth: armour,
+    facingSign: 1,
   });
   const enemy = createTank({
     id: 'enemy',
@@ -59,6 +60,7 @@ function createBattle({ mode = 'duel', armour = 120 } = {}) {
     inventory: fullInventory(),
     groups: ['hull', 'turret'],
     maxHealth: armour,
+    facingSign: -1,
   });
   const tanks = [player, enemy];
   const events = [];
@@ -339,7 +341,7 @@ describe('headless full battle', () => {
     expect(report.outcome.finished).toBe(true);
     expect(report.outcome.reason).toBe(OUTCOME_REASON.points);
     expect(report.outcome.scores).toEqual(report.scores);
-    expect(battle.tanks.map((tank) => tank.health)).toEqual([120, 120]);
+    expect(battle.tanks.map((tank) => tank.health)).toEqual([COMBAT.maxHealth, COMBAT.maxHealth]);
     expect(battle.events.some((event) => event.type === 'tank:destroyed')).toBe(false);
     expect(report.hardestHit).toBeGreaterThan(0);
     // Ten volleys of earthworks: the field really moved.
