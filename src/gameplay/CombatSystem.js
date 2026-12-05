@@ -6,6 +6,7 @@ import { isPointInBounds } from './Ballistics.js';
 
 const _damageCenter = new THREE.Vector3();
 const _blastCenter = new THREE.Vector3();
+const _impactPoint = new THREE.Vector3();
 
 /**
  * Resolves explosions into terrain deformation, scenery destruction, damage,
@@ -66,24 +67,33 @@ export class CombatSystem {
     return impact?.underground !== true;
   }
 
+  /**
+   * Damage forecast for a single impact. This is the one place that knows how an
+   * impact translates into damage, so the HUD forecast, the AI valuation and the
+   * live explosion can never drift apart: a staged shell is priced by the stage
+   * that actually hit, and a shell that detonated under the ground is not
+   * shielded by the heightfield it burrowed through.
+   */
+  estimateImpactDamage({ impact, ammo, targetTank, direct = null }) {
+    if (!impact || !targetTank) return 0;
+    const isDirect = direct ?? (impact.type === 'tank' && impact.tankId === targetTank.id);
+    _impactPoint.set(impact.point.x, impact.point.y, impact.point.z);
+    return this.estimateDamage({
+      position: _impactPoint,
+      ammo: getStageAmmo(ammo, impact.stage ?? 0),
+      targetTank,
+      direct: isDirect,
+      ignoreLineOfSight: !this.blastUnitsAreAboveGround(impact),
+    });
+  }
+
   estimateVolleyDamage({ impacts, ammo, targetTank }) {
     let total = 0;
     for (const impact of impacts) {
       // A cluster dud is a real, non-exploding impact. It must never contribute
       // to the HUD damage forecast or the AI's target score.
       if (!impact || impact.dud || impact.type === 'out' || impact.type === 'expired') continue;
-      // Fragments of a staged shell hit with their own declared strength.
-      const impactAmmo = getStageAmmo(ammo, impact.stage ?? 0);
-      const point = new THREE.Vector3(impact.point.x, impact.point.y, impact.point.z);
-      const direct = impact.type === 'tank' && impact.tankId === targetTank.id;
-      total += this.estimateDamage({
-        position: point,
-        ammo: impactAmmo,
-        ignoreLineOfSight: !this.blastUnitsAreAboveGround(impact),
-        targetTank,
-        direct,
-        ignoreLineOfSight: false,
-      });
+      total += this.estimateImpactDamage({ impact, ammo, targetTank });
     }
     return total;
   }

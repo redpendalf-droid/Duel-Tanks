@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AI, BALLISTICS, WORLD } from '../core/GameConfig.js';
 import { clamp, gaussianRandom } from '../core/MathUtils.js';
-import { AMMO, AMMO_ORDER, getStageAmmo, powerToSpeed } from './AmmoCatalog.js';
+import { AMMO, AMMO_ORDER, powerToSpeed } from './AmmoCatalog.js';
 import { simulateShot } from './Ballistics.js';
 
 const _impact = new THREE.Vector3();
@@ -245,16 +245,10 @@ export class AIController {
       mainImpact ??= impact;
       _impact.set(impact.point.x, impact.point.y, impact.point.z);
       closestDistance = Math.min(closestDistance, _impact.distanceTo(_targetCenter));
-      const isDirect = impact.type === 'tank' && impact.tankId === target.id;
-      if (isDirect) direct = true;
-      // Fragments of a staged shell hit with their own declared strength, so the
-      // estimate matches what resolveExplosion will do.
-      damage += this.combat.estimateDamage({
-        position: _impact,
-        ammo: getStageAmmo(ammo, impact.stage ?? 0),
-        targetTank: target,
-        direct: isDirect,
-      });
+      if (impact.type === 'tank' && impact.tankId === target.id) direct = true;
+      // The commander prices a shot with exactly the estimator the HUD uses,
+      // which is the estimator the live explosion obeys.
+      damage += this.combat.estimateImpactDamage({ impact, ammo, targetTank: target });
     }
 
     let minClearance = Number.POSITIVE_INFINITY;
@@ -266,11 +260,7 @@ export class AIController {
     if (!Number.isFinite(minClearance)) minClearance = 0;
 
     const selfDamage = mainImpact
-      ? this.combat.estimateDamage({
-          position: mainImpact.point,
-          ammo: getStageAmmo(ammo, mainImpact.stage ?? 0),
-          targetTank: shooter,
-        })
+      ? this.combat.estimateImpactDamage({ impact: mainImpact, ammo, targetTank: shooter })
       : 0;
 
     let score = damage;
