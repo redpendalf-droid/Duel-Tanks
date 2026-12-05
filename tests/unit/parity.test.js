@@ -55,6 +55,7 @@ function makeShot(world, ammo, elevation, power) {
     },
     direction: directionFromAngles(elevation, 0, 1),
     speed: powerToSpeed(power, ammo, BALLISTICS),
+    power,
     ammo,
   };
 }
@@ -172,7 +173,7 @@ describe('preview and live projectile parity', () => {
         targetTank: world.target,
       });
       const live = runLive(world, aim.shot, ammo);
-      expect(forecast > 0, `${id} forecast`).toBe(payloadOf(ammo, 'explosion').damage > 0);
+      expect(forecast > 0, `${id} forecast`).toBe((payloadOf(ammo, 'explosion')?.damage ?? 0) > 0);
       expect(live.damage, `${id} damage`).toBe(forecast);
     }
   });

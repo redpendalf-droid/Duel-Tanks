@@ -3,7 +3,7 @@
  * @property {string} id
  * @property {string} name
  * @property {string} code
- * @property {'projectile'|'barrage'|'hitscan'} delivery
+ * @property {'projectile'|'barrage'|'hitscan'|'self'} delivery
  * @property {'ballistic'|'straight'|'terrain-follow'|'guided'|'tunnel'|'skip'} flight
  * @property {'impact'|'apex'|'proximity'|'over-target'|'under-target'} trigger
  * @property {{radius?: number, armTime?: number, clearance?: number, verticalSpeed?: number}} [triggerOptions]

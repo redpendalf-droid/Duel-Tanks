@@ -1,4 +1,4 @@
-import { payloadOf } from '../../src/gameplay/WeaponSpec.js';
+import { defineWeapon, payloadOf } from '../../src/gameplay/WeaponSpec.js';
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BALLISTICS, PREVIEW, WORLD } from '../../src/core/GameConfig.js';
@@ -7,10 +7,13 @@ import {
   advanceProjectile,
   createProjectileState,
   directionFromAngles,
+  runProjectilePhases,
+  segmentAabbEntry,
   simulateShot,
 } from '../../src/gameplay/Ballistics.js';
 import { CombatSystem } from '../../src/gameplay/CombatSystem.js';
 import { HazardSystem } from '../../src/gameplay/HazardSystem.js';
+import { ProjectileSystem } from '../../src/world/ProjectileSystem.js';
 import { Terrain } from '../../src/world/Terrain.js';
 import { createHeightfield, createTank, installCanvasStub } from './helpers.js';
 
@@ -363,8 +366,14 @@ describe('napalm zones', () => {
   });
 });
 
-describe('jumpjets impulses', () => {
-  const ammo = getAmmo('jumpjets');
+describe('explosion impulses', () => {
+  const ammo = defineWeapon({
+    ...getAmmo('standard'),
+    payload: [
+      { type: 'explosion', damage: 8, radius: 6.2 },
+      { type: 'impulse', radius: 6.6, horizontal: 15, vertical: 15.5 },
+    ],
+  });
 
   it('collects a push for hulls inside the wave and moves nobody yet', () => {
     const battle = createBattle({ targetX: 3 });
@@ -417,6 +426,114 @@ describe('jumpjets impulses', () => {
     expect(none.impulses).toHaveLength(0);
   });
 });
+describe('Jackhammer and Skipper', () => {
+  function drop(ammo, x = 0) {
+    return { ammo, position: { x, y: 8, z: 0 }, direction: { x: 0, y: -1, z: 0 }, speed: 5 };
+  }
+
+  it('records five vertical strikes in both sampled and unsampled runs', () => {
+    const ammo = getAmmo('jackhammer');
+    const shot = drop(ammo);
+    const context = { terrain: createHeightfield({ ground: 0, ridge: 0 }), tanks: [] };
+    const sampled = runProjectilePhases(createProjectileState(shot), context, { ammo, sampleEvery: 1 });
+    const bare = runProjectilePhases(createProjectileState(shot), context, { ammo, collect: false });
+    expect(bare.impacts).toEqual(sampled.impacts);
+    expect(sampled.impacts).toHaveLength(5);
+    expect(sampled.impacts.map((impact) => impact.continues === true)).toEqual([true, true, true, true, false]);
+    expect(sampled.segments.flatMap((segment) => segment.impacts)).toEqual(sampled.impacts);
+    expect(sampled.trajectory.every((point) => point.x === 0 && point.z === 0)).toBe(true);
+    const heights = sampled.segments.slice(1).map(({ trajectory }) => Math.max(...trajectory.map(({ y }) => y)));
+    for (let i = 1; i < heights.length; i += 1) expect(heights[i]).toBeLessThan(heights[i - 1]);
+  });
+
+  it('finishes all five direct strikes before resolving payloads on the live board', () => {
+    const battle = createBattle({ targetX: 0 });
+    const ammo = getAmmo('jackhammer');
+    const shot = drop(ammo);
+    const prediction = simulateShot({ shot, context: contextOf(battle), ignoreTankId: battle.shooter.id });
+    const system = new ProjectileSystem({ scene: new THREE.Scene(), ...battle });
+    const live = [];
+    const revisionsAtBounce = [];
+    const healthAtBounce = [];
+    const health = battle.target.health;
+    const volley = system.launch({
+      shot, ammo, ownerTank: battle.shooter,
+      onImpact: (impact) => live.push(impact),
+      onEvent(event) {
+        if (event.type === 'bounce') {
+          revisionsAtBounce.push(battle.terrain.revision);
+          healthAtBounce.push(battle.target.health);
+        }
+      },
+    });
+    for (let i = 0; i < 1000 && !volley.done; i += 1) system.update(BALLISTICS.fixedStep);
+    system.dispose();
+
+    expect(volley.done).toBe(true);
+    expect(revisionsAtBounce).toEqual([0, 0, 0, 0]);
+    expect(healthAtBounce).toEqual([health, health, health, health]);
+    expect(battle.terrain.craterCount).toBe(5);
+    expect(live).toHaveLength(5);
+    expect(live.map((impact) => impact.tankId)).toEqual(Array(5).fill(battle.target.id));
+    expect(live.every((impact) => impact.summary.totalDamage > 0)).toBe(true);
+    expect(prediction.impacts.map((impact) => impact.point)).toEqual(live.map((impact) => impact.point));
+  });
+
+  it('keeps Skipper under the ricochet ID and resolves only the last contact', () => {
+    const ammo = getAmmo('ricochet');
+    const terrain = createHeightfield({ ground: 0, ridge: 0 });
+    const shot = { ...drop(ammo, -25), direction: { x: 1, y: -1, z: 0 }, speed: 15 };
+    const run = runProjectilePhases(createProjectileState(shot), { terrain, tanks: [] }, { ammo });
+    expect(ammo.id).toBe('ricochet');
+    expect(run.segments).toHaveLength(ammo.bounce.count + 1);
+    expect(run.impacts).toHaveLength(1);
+    expect(run.impacts[0].point.x).toBeGreaterThan(run.segments[0].trajectory.at(-1).x);
+  });
+});
+
+describe('Cruiser and Roller surface following', () => {
+  function land(ammo, heightAt, firstWallHit) {
+    const shot = {
+      position: { x: 0, y: 1, z: 0 }, direction: { x: 1, y: -1, z: 0 }, speed: 10, ammo,
+    };
+    return simulateShot({
+      shot, context: { terrain: { heightAt, firstWallHit }, tanks: [] }, sampleEvery: 1,
+    });
+  }
+
+  it('sends Roller back against the launch heading and stops on a level valley floor', () => {
+    const heightAt = (x) => Math.max(0, (x + 3) * 0.4, (-x - 5) * 0.4);
+    const result = land(getAmmo('roller'), heightAt);
+    const landing = result.segments[0].trajectory.at(-1);
+    expect(result.segments.map((segment) => segment.kind)).toEqual(['ballistic', 'rolling']);
+    expect(result.impacts[0].point.x).toBeLessThan(landing.x - 2);
+    expect(result.impacts[0].point.x).toBeGreaterThan(-5);
+    expect(result.impacts[0].point.x).toBeLessThan(-2.9);
+  });
+
+  it('stops Roller at its landing point on level ground', () => {
+    const result = land(getAmmo('roller'), () => 0);
+    expect(result.impacts).toHaveLength(1);
+    expect(result.impacts[0].point.x).toBe(result.segments[0].trajectory.at(-1).x);
+  });
+
+  it('powers Cruiser uphill and stops at a wall on that slope', () => {
+    const heightAt = (x) => x * 0.4;
+    const wall = { min: { x: 7, y: 2.8, z: -2 }, max: { x: 7.1, y: 9, z: 2 } };
+    const firstWallHit = (from, to) => {
+      const entry = segmentAabbEntry(from, to, wall);
+      return entry < 0 ? null : entry;
+    };
+    const ammo = getAmmo('cruiser');
+    const open = land(ammo, heightAt);
+    const blocked = land(ammo, heightAt, firstWallHit);
+    expect(open.impacts[0].point.x).toBeGreaterThan(20);
+    expect(blocked.segments.map((segment) => segment.kind)).toEqual(['ballistic', 'rolling']);
+    expect(blocked.impacts[0]).toMatchObject({ type: 'terrain', wall: true, rolled: true });
+    expect(blocked.impacts[0].point.x).toBeCloseTo(7);
+  });
+});
+
 /** Levels of a tree: `stages` when declared, otherwise one flat bomblet level. */
 function treeLevels(ammo) {
   return (payloadOf(ammo, 'submunitions')?.stages ?? []).map((stage) => stage.count);

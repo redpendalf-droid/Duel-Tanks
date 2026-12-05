@@ -39,6 +39,7 @@ describe('CombatSystem forecasts', () => {
     for (const id of AMMO_ORDER) {
       const { shooter, target, combat } = makeWorld();
       const ammo = getAmmo(id);
+      if (!payloadOf(ammo, 'explosion')) continue;
       const impact = impactAt(1.4, 0.4);
       const forecast = combat.estimateVolleyDamage({ impacts: [impact], ammo, targetTank: target });
       const live = combat.resolveExplosion({

@@ -8,6 +8,7 @@ import {
   MODES,
   MOVE,
   PREVIEW,
+  TERRAIN,
   TURN,
   WORLD,
 } from './GameConfig.js';
@@ -604,9 +605,10 @@ export class Game {
     const targetPoint = target.getDamageCenter().clone();
     const speed = powerToSpeed(aim.power, ammo, BALLISTICS);
     const shot = {
-      position: muzzle.origin,
+      position: ammo.delivery === 'self' ? { x: tank.x, y: tank.baseY, z: tank.z } : muzzle.origin,
       direction: muzzle.direction,
       speed,
+      power: aim.power,
       gravity: WORLD.gravity,
       ammo,
     };
@@ -633,6 +635,10 @@ export class Game {
       solution.shot.direction.y,
       solution.shot.direction.z,
     );
+    if (solution.ammo.delivery === 'self') {
+      muzzlePoint.set(owner.x, owner.baseY + TERRAIN.volume.hullSkin, owner.z);
+      direction.negate();
+    }
     this.world.effects.muzzleFlash({
       position: muzzlePoint,
       direction,
@@ -656,7 +662,7 @@ export class Game {
         color: 0x8c8979,
       });
     }
-    owner.recoil = 1;
+    if (solution.ammo.delivery !== 'self') owner.recoil = 1;
     owner.setActive(false);
     this.world.cameraRig.addShake(solution.ammo.presentation.trail?.shakeScale ?? 0.16);
     this.audio.playShot(solution.ammo, isPlayer ? -0.28 : 0.28);
@@ -708,6 +714,11 @@ export class Game {
   handleImpactFeedback(impact, ammo) {
     if (!impact || impact.trace || impact.type === 'expired') return;
     const pan = clamp(impact.point.x / WORLD.maxX, -0.8, 0.8);
+    if (impact.type === 'landing') {
+      this.audio.playImpact(pan);
+      this.world.cameraRig.addShake(0.14);
+      return;
+    }
     if (impact.dud) {
       this.audio.playImpact(pan);
       return;
@@ -759,7 +770,10 @@ export class Game {
       }
     }
 
-    if (!anyDestroyed) {
+    const landing = result.impacts.find((impact) => impact.type === 'landing');
+    if (landing) {
+      this.hud.showBanner('МАНЁВР', 'ПРИЗЕМЛЕНИЕ', landing.blocked ? 'ПРЫЖОК ПРЕРВАН' : 'ПРЫЖОК ЗАВЕРШЁН', 'neutral', TURN.hitBannerDuration);
+    } else if (!anyDestroyed) {
       if (isScoredMode(this.mode) && (targetHit || points !== 0)) {
         const playerShot = result.owner === this.player;
         this.hud.showBanner(

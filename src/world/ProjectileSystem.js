@@ -6,6 +6,7 @@ import {
   createShotLaunches,
 } from '../gameplay/Ballistics.js';
 import { payloadOf } from '../gameplay/WeaponSpec.js';
+import { planTankJump } from '../gameplay/TankJump.js';
 import { getStageAmmo } from '../gameplay/AmmoCatalog.js';
 import { createRadialGlowTexture } from './TextureFactory.js';
 
@@ -237,7 +238,13 @@ class Projectile {
       this.split(event.children);
       return;
     }
-    if (event?.type === 'bounce') this.onBounce(event);
+    if (event?.type === 'bounce') {
+      if (event.collision.continues) {
+        this.pushPathPoint(event.collision.point);
+        this.queueImpact(event.collision, event.impactVelocity);
+      }
+      this.onBounce(event);
+    }
     if (event?.type === 'transition') {
       if (event.phase === PHASE.DIGGING && this.effectiveAmmo.terrain?.mode === 'tunnel') {
         this.tunnelPath = [{ ...event.collision.point }];
@@ -334,11 +341,17 @@ class Projectile {
       });
     }
     this.system.removeVisual(this.visual);
-    this.volley.resolutions.push(() => this.resolveImpact(collision));
+    this.queueImpact(collision, this.state.velocity);
     this.volley.remove(this);
   }
 
-  resolveImpact(collision) {
+  queueImpact(collision, velocity) {
+    const impactVelocity = { ...velocity };
+    const bounces = this.bounces;
+    this.volley.resolutions.push(() => this.resolveImpact(collision, impactVelocity, bounces));
+  }
+
+  resolveImpact(collision, impactVelocity, bounces) {
     if (collision.type === 'out') {
       if (this.tunnelPath && !this.trace) this.system.combat.carveShotTunnel(this.effectiveAmmo, this.tunnelPath.slice(0, -1));
       return;
@@ -349,7 +362,7 @@ class Projectile {
       ammoId: this.ammo.id,
       stage: this.stage,
       isBomblet: this.isBomblet,
-      bounces: this.bounces,
+      bounces,
       rolled: collision.rolled === true,
       underground: collision.underground === true,
     };
@@ -372,7 +385,7 @@ class Projectile {
       directTankId: collision.tankId ?? null,
       underground: collision.underground === true,
       tunnelPath: this.tunnelPath,
-      impactVelocity: this.state.velocity,
+      impactVelocity,
     }) : { totalDamage: 0, hits: [], destroyed: [], crater: false, dud: impact.dud };
     this.volley.recordImpact(impact);
   }
@@ -455,9 +468,14 @@ export class ProjectileSystem {
     this.volleys.push(volley);
     this.combat.activeVolleys.add(volley);
 
-    volley.pending = createShotLaunches(shot, ammo);
-    volley.targetPoint = targetPoint;
-    this.spawnDueProjectiles(volley);
+    if (ammo.delivery === 'self') {
+      volley.jump = planTankJump({ shot, ...this.collisionContext, owner: ownerTank });
+      ownerTank.applyJumpFrame(volley.jump.path[0], true);
+    } else {
+      volley.pending = createShotLaunches(shot, ammo);
+      volley.targetPoint = targetPoint;
+      this.spawnDueProjectiles(volley);
+    }
     return volley;
   }
 
@@ -489,6 +507,16 @@ export class ProjectileSystem {
       for (const volley of this.volleys) {
         this.spawnDueProjectiles(volley);
         volley.elapsedSteps += 1;
+        if (volley.jump) {
+          const { path, landing } = volley.jump;
+          const airborne = volley.elapsedSteps < path.length - 1;
+          const point = path[Math.min(volley.elapsedSteps, path.length - 1)];
+          volley.ownerTank.applyJumpFrame(point, airborne);
+          if (!airborne) {
+            volley.recordImpact({ ...landing, ammoId: volley.ammo.id });
+            volley.finish();
+          }
+        }
       }
       // Newly split fragments begin on the following tick. Resolve payloads
       // once the entire volley has flown against the same collision board.
@@ -503,6 +531,11 @@ export class ProjectileSystem {
   }
 
   getFocusPoint() {
+    const jumping = this.volleys.find((volley) => volley.jump && !volley.done);
+    if (jumping) {
+      const tank = jumping.ownerTank;
+      return new THREE.Vector3(tank.x, tank.baseY, tank.z);
+    }
     for (const projectile of this.projectiles) {
       if (projectile.active) {
         return new THREE.Vector3(
@@ -525,6 +558,9 @@ export class ProjectileSystem {
       this.removeVisual(projectile.visual);
     }
     this.projectiles.length = 0;
+    for (const volley of this.volleys) {
+      if (volley.jump && !volley.done) volley.ownerTank.applyJumpFrame(volley.jump.path[0], false);
+    }
     this.volleys.length = 0;
     this.accumulator = 0;
     this.combat?.activeVolleys.clear();

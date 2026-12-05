@@ -185,6 +185,12 @@ export function createTank({
       this.aim.azimuth = azimuth;
     },
     snapAim() {},
+    applyJumpFrame(point, airborne) {
+      this.x = point.x;
+      this.baseY = point.y;
+      this.z = point.z;
+      this.isAirborne = airborne;
+    },
     /**
      * Mirrors the hull contract `Game.applyVolleyImpulses` looks for. The
      * stand-in records the payload but keeps its position: combat scenarios

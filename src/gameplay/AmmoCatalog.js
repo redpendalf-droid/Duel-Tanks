@@ -183,16 +183,23 @@ const SPECS = {
   },
 
   /* ---------------------------------------------------------------- */
-  /* Phase 4 weapons: ricochet, roller, digger                        */
+  /* Ground contact weapons                                         */
   /* ---------------------------------------------------------------- */
 
+  jackhammer: terrainRound({
+    id: 'jackhammer', name: 'ОТБОЙНЫЙ МОЛОТОК', code: 'JH-5', flight: 'skip',
+    description: 'Наносит пять ударов в одной точке, каждый раз подпрыгивая всё ниже. Цельтесь в танк или под его гусеницы.',
+    bounce: { count: 4, verticalSpeed: 8.4, restitution: 0.72, repeatImpact: true },
+    damage: 10, radius: 3.3, craterRadius: 2.35, craterDepth: 0.5,
+    color: 0xfa8ca8, role: 'ground', score: { weight: 0.85 },
+  }),
   ricochet: {
     id: 'ricochet',
     flight: 'skip',
     trigger: 'impact',
-    name: 'РИКОШЕТ',
+    name: 'СКИПЕР',
     code: 'RC-7',
-    description: 'Отскакивает от рельефа до трёх раз: умеет доставать цели за гребнем.',
+    description: 'Скачет над рельефом до трёх раз и взрывается в конце. Может перелететь через гребень.',
     payload: [{ type: 'explosion', damage: 30, radius: 4.4 }],
     craterRadius: 3.1,
     craterDepth: 1.0,
@@ -212,13 +219,20 @@ const SPECS = {
     },
     ai: Object.freeze({ role: 'ranged', cost: 0.05, preferWhen: 'far' }),
   },
+  cruiser: terrainRound({
+    id: 'cruiser', name: 'КРЕЙСЕР', code: 'CR-1', flight: 'terrain-follow',
+    description: 'После падения едет по рельефу, включая пологие подъёмы. Взрывается при столкновении или в конце хода.',
+    roll: { distance: 26, cruiseSpeed: 11, skin: 0.34, maxSlope: 0.9 },
+    damage: 20, radius: 4.2, craterRadius: 2.6, craterDepth: 0.8,
+    color: 0x86dece, role: 'ground', score: { weight: 1.05 },
+  }),
   roller: {
     id: 'roller',
     flight: 'terrain-follow',
     trigger: 'impact',
     name: 'КАТОК',
     code: 'RL-3',
-    description: 'После падения катится по земле, пока не упрётся в танк или не кончится запас хода.',
+    description: 'После падения катится вниз по склону, даже обратно к стрелку. Взрывается на ровном месте, в низине или при столкновении.',
     payload: [{ type: 'explosion', damage: 34, radius: 4.2 }],
     craterRadius: 2.6,
     craterDepth: 0.8,
@@ -226,15 +240,7 @@ const SPECS = {
     gravityScale: 1,
     uiColor: '#ffe08a',
     uses: 3,
-    roll: Object.freeze({
-      distance: 26,
-      friction: 2.4,
-      maxSpeed: 24,
-      minSpeed: 0.9,
-      maxSteps: 1400,
-      skin: 0.34,
-      entryRetention: 0.62,
-    }),
+    roll: { distance: 26, downhill: true, minSlope: 0.025, skin: 0.34 },
     score: { weight: 1.05 },
     stats: Object.freeze({ damage: 34 }),
     presentation: {
@@ -514,23 +520,20 @@ const SPECS = {
   },
   jumpjets: {
     id: 'jumpjets',
-    flight: 'ballistic',
-    trigger: 'impact',
+    delivery: 'self',
     name: 'ПРЫЖОК',
     code: 'JJ-1',
-    description: 'Волна давления: подбрасывает и отталкивает борта в радиусе взрыва, своей в том числе.',
-    payload: [
-      { type: 'explosion', damage: 8, radius: 6.2 },
-      { type: 'impulse', radius: 6.6, horizontal: 15, vertical: 15.5 },
-    ],
-    craterRadius: 3.0,
-    craterDepth: 0.7,
-    speedFactor: 0.86,
-    gravityScale: 1.08,
+    description: 'Свой танк прыгает по углу и четверти мощности. Помогает выбраться из ямы или перелететь укрытие. Проверьте точку посадки.',
+    payload: [{ type: 'jump', powerScale: 0.25 }],
+    terrain: { mode: 'none' },
+    craterRadius: 0,
+    craterDepth: 0,
+    speedFactor: 1,
+    gravityScale: 1,
     uiColor: '#a9ffe5',
     uses: 3,
-    score: { weight: 0.9 },
-    stats: Object.freeze({ damage: 8 }),
+    score: { weight: 0 },
+    stats: { damage: 0 },
     presentation: {
       trailColor: 0xa9ffe5,
       shellColor: 0x7ff0d0,
@@ -572,6 +575,8 @@ export const AMMO_ORDER = Object.freeze([
   'groundhog',
   'worm',
   'homingworm',
+  'jackhammer',
+  'cruiser',
 ]);
 
 /** Everything that may show up in a hand. Grows with every new weapon. */
@@ -601,6 +606,8 @@ export const HAND_POOL = Object.freeze(
     'groundhog',
     'worm',
     'homingworm',
+    'jackhammer',
+    'cruiser',
   ].filter((id) => Object.prototype.hasOwnProperty.call(AMMO, id)),
 );
 

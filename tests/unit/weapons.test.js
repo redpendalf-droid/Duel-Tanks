@@ -50,30 +50,30 @@ describe('ricochet behavior', () => {
   });
 });
 
-describe('rolling behavior', () => {
+describe('Cruiser surface travel', () => {
   it('rolls along the surface and stops when the budget runs out', () => {
     const context = createContext([], flat());
     const plain = simulateShot({ shot: shotFor(AMMO.standard), context, collect: false });
-    const rolled = simulateShot({ shot: shotFor(AMMO.roller), context, collect: true });
+    const rolled = simulateShot({ shot: shotFor(AMMO.cruiser), context, collect: true });
     expect(kinds(rolled)).toEqual(['ballistic', 'rolling']);
     expect(rolled.impacts[0].rolled).toBe(true);
     const landing = rolled.segments[0].trajectory[rolled.segments[0].trajectory.length - 1];
     expect(rolled.impacts[0].point.x - landing.x).toBeGreaterThan(5);
-    expect(rolled.impacts[0].point.x).toBeLessThan(rolled.impacts[0].point.x + AMMO.roller.roll.distance + 1);
+    expect(rolled.impacts[0].point.x - landing.x).toBeCloseTo(AMMO.cruiser.roll.distance, 2);
     expect(rolled.impacts[0].point.x).toBeGreaterThan(plain.impacts[0].point.x);
   });
 
   it('spends no more than its distance budget after landing', () => {
     const context = createContext([], flat());
-    const result = simulateShot({ shot: shotFor(AMMO.roller, { elevation: 12 }), context, collect: true });
+    const result = simulateShot({ shot: shotFor(AMMO.cruiser, { elevation: 12 }), context, collect: true });
     const landing = result.segments[0].trajectory[result.segments[0].trajectory.length - 1];
-    expect(result.impacts[0].point.x - landing.x).toBeLessThanOrEqual(AMMO.roller.roll.distance + 1);
+    expect(result.impacts[0].point.x - landing.x).toBeLessThanOrEqual(AMMO.cruiser.roll.distance + 1);
   });
 
   it('detonates on a tank it rolls into', () => {
     const target = createTank({ id: 'enemy', x: 0, width: 4, height: 4 });
     const context = createContext([target], flat());
-    const result = simulateShot({ shot: shotFor(AMMO.roller, { elevation: 12 }), context, collect: true });
+    const result = simulateShot({ shot: shotFor(AMMO.cruiser, { elevation: 12 }), context, collect: true });
     expect(kinds(result)).toEqual(['ballistic', 'rolling']);
     expect(result.impacts[0].type).toBe('tank');
     expect(result.impacts[0].tankId).toBe('enemy');
@@ -82,8 +82,8 @@ describe('rolling behavior', () => {
 
   it('is bit-for-bit repeatable', () => {
     const context = createContext([], flat());
-    const first = simulateShot({ shot: shotFor(AMMO.roller), context, collect: true, sampleEvery: 1 });
-    const second = simulateShot({ shot: shotFor(AMMO.roller), context, collect: true, sampleEvery: 1 });
+    const first = simulateShot({ shot: shotFor(AMMO.cruiser), context, collect: true, sampleEvery: 1 });
+    const second = simulateShot({ shot: shotFor(AMMO.cruiser), context, collect: true, sampleEvery: 1 });
     expect(first.trajectory).toEqual(second.trajectory);
   });
 });

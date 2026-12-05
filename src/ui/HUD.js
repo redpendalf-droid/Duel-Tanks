@@ -40,8 +40,10 @@ function ammoCard(ammo, index, inventory) {
  * a new weapon documents itself as soon as it declares its behaviour.
  */
 function ammoTrait(ammo) {
+  if (ammo.delivery === 'self') return 'ПРЫЖОК СВОЕГО ТАНКА';
+  if (ammo.bounce?.repeatImpact) return `${ammo.bounce.count + 1} УДАРОВ В ОДНУ ТОЧКУ`;
   if (ammo.bounce?.count) return `${ammo.bounce.count} ОТСКОКА ПО РЕЛЬЕФУ`;
-  if (ammo.roll) return 'КАЧИТСЯ ПО ГРУНТУ';
+  if (ammo.roll) return ammo.roll.downhill ? 'КАТИТСЯ ПОД УКЛОН' : 'ЕДЕТ ПО РЕЛЬЕФУ';
   if (ammo.terrain?.label) return ammo.terrain.label;
   if (ammo.dig) return 'ВЗРЫВ ПОД ЗЕМЛЁЙ';
   if (ammo.terrain?.mode === 'raise') return 'НАСЫПАЕТ ВАЛ';
@@ -922,7 +924,15 @@ export class HUD {
     const predictsTank =
       !dud &&
       (targetHit || (impact.type === 'tank' && impact.tankId === this.enemy.id));
-    if (impact.trace) {
+    if (impact.type === 'landing') {
+      status.textContent = impact.blocked ? 'ПРЫЖОК БЛОКИРОВАН' : 'ТОЧКА ПРИЗЕМЛЕНИЯ';
+      status.classList.remove('is-hit');
+      solutionState.textContent = impact.blocked ? 'ПОМЕХА' : 'ПРЫЖОК ГОТОВ';
+      solutionState.classList.remove('is-hit');
+      this.q('#solution-note').textContent = impact.blocked
+        ? 'Препятствие прерывает прыжок. Измените угол или мощность.'
+        : 'Дуга показывает путь своего танка и точку приземления.';
+    } else if (impact.trace) {
       status.textContent = 'ТРАССА СНАРЯДА';
       status.classList.remove('is-hit');
       solutionState.textContent = 'ТРАССА ГОТОВА';

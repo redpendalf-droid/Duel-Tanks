@@ -3,6 +3,7 @@ import { BALLISTICS, COMBAT, MOVE, TERRAIN, WORLD } from '../core/GameConfig.js'
 import { clamp, damp, lerp, smoothstep } from '../core/MathUtils.js';
 import { AMMO_ORDER, createAmmoInventory } from '../gameplay/AmmoCatalog.js';
 import { canStep, canStepTo, stepOptions, stepTarget } from '../gameplay/Movement.js';
+import { surfaceHullY } from '../gameplay/TankJump.js';
 import { buildTankModel } from './TankModel.js';
 
 const DEG = Math.PI / 180;
@@ -329,6 +330,14 @@ export class Tank {
     return true;
   }
 
+  /** Jump Jets supplies the same fixed-step positions as the aiming preview. */
+  applyJumpFrame(point, airborne) {
+    this.isAirborne = airborne;
+    this.baseY = point.y;
+    this.model.position.set(point.x, point.y, point.z);
+    if (!airborne) this.settle(0, true);
+  }
+
   /** Integrates one airborne step; returns true on the landing frame. */
   updateFlight(dt) {
     if (!this.isAirborne) return false;
@@ -407,7 +416,7 @@ export class Tank {
     const left = this.terrain.heightAt(this.model.position.x, z - 1.5);
     const right = this.terrain.heightAt(this.model.position.x, z + 1.5);
     const onTunnelFloor = support?.belowSurface;
-    const groundTarget = onTunnelFloor ? support.y : (front + back + center * 1.3) / 3.3 + volume.hullSkin;
+    const groundTarget = onTunnelFloor ? support.y : surfaceHullY(front, back, center);
     const targetTilt = onTunnelFloor ? 0 : Math.atan2(front - back, 4.7);
     const targetBank = onTunnelFloor ? 0 : Math.atan2(right - left, 3.3) * 0.32;
 
@@ -426,8 +435,9 @@ export class Tank {
   update(dt, effects, elapsed) {
     this.idleTime += dt;
     this.updateMove(dt);
-    if (this.isAirborne) this.updateFlight(dt);
-    else this.settle(dt);
+    if (this.isAirborne) {
+      if (this.flightVelocity) this.updateFlight(dt);
+    } else this.settle(dt);
     this.model.position.y = this.baseY;
 
     if (!this.alive) {

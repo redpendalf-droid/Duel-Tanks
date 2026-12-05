@@ -757,9 +757,94 @@ async function run() {
       assert.ok(after.dustVisible, `${id}: impact dust`);
     }
 
+    // Wave D: aim for a real bounce or roll on a fresh practice board, then
+    // compare the impacts from the fire button with the complete forecast.
+    for (const [id, phase, count] of [
+      ['jackhammer', 'ballistic', 5], ['ricochet', 'ballistic', 1], ['cruiser', 'rolling', 1], ['roller', 'rolling', 1],
+    ]) {
+      await page.evaluate(() => window.__TANK_GAME__.restart());
+      const card = page.locator(`[data-ammo="${id}"]`);
+      assert.equal(await card.getAttribute('data-count'), '∞');
+      await card.click();
+      assert.equal(await page.locator('#ammo-description').textContent(), AMMO[id].description);
+      const forecast = await page.evaluate(({ phase, count }) => {
+        const game = window.__game;
+        const api = window.__TANK_GAME__;
+        api.readyToFire();
+        for (const elevation of [52, 40, 65, 30]) {
+          for (let power = 48; power <= 67; power += 1) {
+            const { prediction } = api.setControls({ elevation, power });
+            // A later ballistic segment is a bounce; rolling follows the initial arc.
+            const hasGroundTravel = game.lastPrediction.segments.slice(1).some(({ kind }) => kind === phase);
+            if (!hasGroundTravel || prediction.impacts.length !== count) continue;
+            if (prediction.impacts.some(({ type, dud }) => dud || !['terrain', 'tank'].includes(type))) continue;
+            return prediction.impacts;
+          }
+        }
+        return null;
+      }, { phase, count });
+      assert.ok(forecast, `${id}: expected ${count} forecast impacts after ground contact`);
+      await page.click('#fire-button');
+      await advanceUntil(page, (game) => game.lastVolley?.owner === game.player);
+      const fired = await stateSnapshot(page);
+      assert.equal(fired.lastVolley.ammoId, id);
+      assert.equal(fired.stats.playerShots, 1, `${id}: one turn per volley`);
+      assert.equal(fired.ammo[id], Infinity);
+      const impactKeys = (impacts) => impacts.map(({ type, point, tankId }) => ({ type, point, tankId }));
+      assert.deepEqual(impactKeys(fired.lastVolley.impacts), impactKeys(forecast), `${id}: preview/live parity`);
+      assert.ok(fired.craters > 0, `${id}: live impacts deform the terrain`);
+      assert.match(await page.locator('#banner-title').textContent(), /ПОПАДАНИЕ|ПРОМАХ/, `${id}: result feedback`);
+    }
+
+    await page.evaluate(() => window.__TANK_GAME__.restart());
+    const jumpCard = page.locator('[data-ammo="jumpjets"]');
+    assert.equal(await jumpCard.getAttribute('data-count'), '∞');
+    await jumpCard.click();
+    assert.equal(await page.locator('#ammo-description').textContent(), AMMO.jumpjets.description);
+    const beforeJump = await page.evaluate(() => {
+      const api = window.__TANK_GAME__;
+      api.readyToFire();
+      for (let power = 48; power <= 80; power += 4) {
+        const state = api.setControls({ elevation: 52, power });
+        const landing = state.prediction.impacts[0];
+        if (landing?.type !== 'landing') continue;
+        const { x, z } = state.player.position;
+        if (Math.hypot(landing.point.x - x, landing.point.z - z) > 1) return state;
+      }
+      return null;
+    });
+    assert.ok(beforeJump, 'jumpjets: expected a preview that relocates the tank');
+    assert.equal(beforeJump.prediction.impacts.length, 1);
+    await page.click('#fire-button');
+    await advanceUntil(page, (game) => game.lastVolley?.owner === game.player);
+    const afterJump = await page.evaluate(() => window.__TANK_GAME__.getState());
+    assert.equal(afterJump.lastVolley.ammoId, 'jumpjets');
+    assert.equal(afterJump.lastVolley.impacts.length, 1);
+    const [landing] = afterJump.lastVolley.impacts;
+    assert.equal(landing.type, 'landing');
+    assert.equal(landing.summary?.totalDamage ?? 0, 0);
+    assert.deepEqual(landing.point, beforeJump.prediction.impacts[0].point, 'jumpjets: preview/live parity');
+    const { x, z } = landing.point;
+    assert.deepEqual({ x: afterJump.player.position.x, z: afterJump.player.position.z }, { x, z });
+    assert.deepEqual(afterJump.board.terrain, beforeJump.board.terrain, 'jumpjets: no terrain deformation');
+    assert.deepEqual(afterJump.enemy.position, beforeJump.enemy.position, 'jumpjets: only the firing tank moves');
+    assert.equal(afterJump.player.health, beforeJump.player.health);
+    assert.equal(afterJump.enemy.health, beforeJump.enemy.health);
+    assert.equal(afterJump.stats.playerShots, 1);
+    assert.equal(afterJump.stats.playerHits, beforeJump.stats.playerHits);
+    assert.deepEqual(afterJump.scores, beforeJump.scores);
+    assert.equal(await page.locator('#banner-title').textContent(), 'ПРИЗЕМЛЕНИЕ');
+    assert.equal(await page.locator('#banner-sub').textContent(), 'ПРЫЖОК ЗАВЕРШЁН');
+    await advanceUntil(page, (game) => game.state === 'player_move');
+    const afterJumpTurn = await stateSnapshot(page);
+    assert.equal(afterJumpTurn.state, 'player_move');
+    assert.equal(afterJumpTurn.stats.enemyShots, 0);
+    assert.equal(afterJumpTurn.ammo.jumpjets, Infinity);
+    assert.deepEqual({ x: afterJumpTurn.positions.player.x, z: afterJumpTurn.positions.player.z }, { x, z });
+
     assert.deepEqual(pageErrors, []);
     console.log(
-      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–C.',
+      'E2E smoke passed: menu, shop, manoeuvre, preview/live parity, AI, restart, cluster dud, classic points, practice, excavation and waves A–D.',
     );
   } finally {
     await browser?.close().catch(() => {});

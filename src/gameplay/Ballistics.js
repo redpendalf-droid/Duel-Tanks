@@ -1,6 +1,7 @@
 import { BALLISTICS, TERRAIN, WORLD } from '../core/GameConfig.js';
 import { clamp } from '../core/MathUtils.js';
 import { payloadOf } from './WeaponSpec.js';
+import { planTankJump, previewTankJump } from './TankJump.js';
 
 /**
  * Pure ballistic simulation. This module intentionally has no Three.js or DOM
@@ -265,17 +266,6 @@ export function bounceVelocity(velocity, normal, bounce = {}) {
   };
 }
 
-/** Keeps only the part of the velocity that runs along the surface. */
-function surfaceVelocity(velocity, normal, retention = BALLISTICS.roll.entryRetention) {
-  const normalSpeed = dot(velocity, normal);
-  const tangent = {
-    x: velocity.x - normal.x * normalSpeed,
-    y: velocity.y - normal.y * normalSpeed,
-    z: velocity.z - normal.z * normalSpeed,
-  };
-  return scaled(tangent, retention);
-}
-
 function reposition(state, point, offset = null) {
   state.position.x = point.x + (offset?.x ?? 0);
   state.position.y = point.y + (offset?.y ?? 0);
@@ -285,32 +275,37 @@ function reposition(state, point, offset = null) {
   state.previous.z = state.position.z;
 }
 
-function applyBounce(state, collision, ammo, terrain) {
+function applyBounce(state, collision, ammo, context) {
   const bounce = ammo.bounce;
   if (!bounce || state.bounceLeft <= 0) return false;
-  const normal = terrain.normalAt(collision.point.x, collision.point.z);
   const skin = bounce.skin ?? BALLISTICS.bounce.skin;
-  state.velocity = bounceVelocity(state.velocity, normal, bounce);
+  if (bounce.verticalSpeed != null) {
+    const speed = bounce.verticalSpeed * (bounce.restitution ?? BALLISTICS.bounce.restitution) ** (bounce.count - state.bounceLeft);
+    state.velocity = { x: 0, y: speed, z: 0 };
+    const roof = collision.type === 'tank'
+      ? context.tanks.find((tank) => tank?.id === collision.tankId)?.getHitBox().max.y
+      : collision.surface;
+    reposition(state, { ...collision.point, y: Math.max(collision.point.y, roof ?? -Infinity) + skin });
+  } else {
+    const normal = context.terrain.normalAt(collision.point.x, collision.point.z);
+    state.velocity = bounceVelocity(state.velocity, normal, bounce);
+    reposition(state, collision.point, scaled(normal, skin));
+  }
   state.bounceLeft -= 1;
-  state.phase = PHASE.BALLISTIC;
-  state.underground = false;
-  reposition(state, collision.point, scaled(normal, skin));
   return true;
 }
 
 function beginRolling(state, collision, ammo, terrain) {
   const roll = ammo.roll;
   if (!roll || state.rollLeft <= 0) return false;
-  const normal = terrain.normalAt(collision.point.x, collision.point.z);
   const skin = roll.skin ?? BALLISTICS.roll.skin;
-  state.velocity = surfaceVelocity(state.velocity, normal, roll.entryRetention ?? BALLISTICS.roll.entryRetention);
+  const heading = { x: state.velocity.x, y: 0, z: state.velocity.z };
+  const entrySpeed = Math.hypot(heading.x, heading.z) * BALLISTICS.roll.entryRetention;
+  state.velocity = scaled(normalizeVector(heading), roll.downhill ? 0 : (roll.cruiseSpeed ?? entrySpeed));
   state.phase = PHASE.ROLLING;
   state.rollSteps = 0;
   state.underground = false;
-  state.position.x = collision.point.x;
-  state.position.z = collision.point.z;
-  state.position.y = terrain.heightAt(collision.point.x, collision.point.z) + skin;
-  reposition(state, state.position);
+  reposition(state, { ...collision.point, y: terrain.heightAt(collision.point.x, collision.point.z) + skin });
   return true;
 }
 
@@ -332,11 +327,14 @@ function beginDigging(state, collision, ammo) {
   return true;
 }
 
-/**
- * Rolling phase: the shell stays glued to the heightfield. Speed is reduced by
- * friction and by the slope it is climbing, and gained while it rolls downhill.
- * A hard step budget keeps a nearly flat slope from eating the frame.
- */
+function downhillSlope(terrain, x, z) {
+  const probe = 0.05;
+  return {
+    x: (terrain.heightAt(x - probe, z) - terrain.heightAt(x + probe, z)) / (2 * probe),
+    z: (terrain.heightAt(x, z - probe) - terrain.heightAt(x, z + probe)) / (2 * probe),
+  };
+}
+
 function stepRollingPhase(state, dt, runtime) {
   const { ammo, context, ignoreTankId = null } = runtime;
   const roll = ammo.roll ?? {};
@@ -344,7 +342,6 @@ function stepRollingPhase(state, dt, runtime) {
   const skin = roll.skin ?? BALLISTICS.roll.skin;
   const friction = roll.friction ?? BALLISTICS.roll.friction;
   const maxSpeed = roll.maxSpeed ?? BALLISTICS.roll.maxSpeed;
-  const minSpeed = roll.minSpeed ?? BALLISTICS.roll.minSpeed;
   const maxSteps = roll.maxSteps ?? BALLISTICS.roll.maxSteps;
 
   state.time += dt;
@@ -354,23 +351,40 @@ function stepRollingPhase(state, dt, runtime) {
   state.previous.y = state.position.y;
   state.previous.z = state.position.z;
 
-  let speed = Math.hypot(state.velocity.x, state.velocity.z);
-  if (speed < EPSILON) return { type: 'impact', collision: terrainImpact(state, terrain, { rolled: true }) };
+  const stop = () => ({ type: 'impact', collision: terrainImpact(state, terrain, { rolled: true }) });
+  const speed = Math.hypot(state.velocity.x, state.velocity.z);
+  const height = state.position.y - skin;
+  let heading = normalizeVector(state.velocity);
+  let nextSpeed = speed;
+  if (roll.downhill) {
+    const slope = downhillSlope(terrain, state.position.x, state.position.z);
+    const grade = Math.hypot(slope.x, slope.z);
+    if (grade <= roll.minSlope) return stop();
+    heading = { x: slope.x / grade, y: 0, z: slope.z / grade };
+    // Proportional drag permits travel on shallow slopes once the shell settles.
+    nextSpeed = clamp(speed + (grade * state.gravity - speed * friction) * dt, 0, maxSpeed);
+  } else if (speed < EPSILON) {
+    return stop();
+  }
 
-  const dirX = state.velocity.x / speed;
-  const dirZ = state.velocity.z / speed;
-  const probe = Math.max(BALLISTICS.roll.minSlopeProbe, speed * dt);
-  const height = terrain.heightAt(state.position.x, state.position.z);
-  const ahead = terrain.heightAt(state.position.x + dirX * probe, state.position.z + dirZ * probe);
-  const slope = (ahead - height) / probe;
-  speed = clamp(speed - (slope * state.gravity + friction) * dt, 0, maxSpeed);
+  const travel = Math.min(nextSpeed * dt, state.rollLeft);
+  let x = state.position.x + heading.x * travel;
+  let z = state.position.z + heading.z * travel;
+  let nextHeight = terrain.heightAt(x, z);
+  if (roll.downhill && nextHeight >= height) {
+    // A step may straddle the bottom of a narrow depression. Approach it
+    // from the downhill side and settle when the remaining step is negligible.
+    x = (x + state.position.x) / 2;
+    z = (z + state.position.z) / 2;
+    nextHeight = terrain.heightAt(x, z);
+    if (nextHeight >= height) return stop();
+  } else if (!roll.downhill && nextHeight - height > roll.maxSlope * travel) {
+    return stop();
+  }
 
-  const travel = speed * dt;
-  state.position.x += dirX * travel;
-  state.position.z += dirZ * travel;
-  state.position.y = terrain.heightAt(state.position.x, state.position.z) + skin;
-  state.velocity = { x: dirX * speed, y: 0, z: dirZ * speed };
-  state.rollLeft -= travel;
+  state.rollLeft = Math.max(0, state.rollLeft - Math.hypot(x - state.position.x, z - state.position.z));
+  state.position = { x, y: nextHeight + skin, z };
+  state.velocity = scaled(heading, nextSpeed);
 
   if (!isPointInBounds(state.position, BALLISTICS.roll.boundaryMargin)) {
     return { type: 'impact', collision: { type: 'out', point: { ...state.position }, time: state.time } };
@@ -381,9 +395,7 @@ function stepRollingPhase(state, dt, runtime) {
     return { type: 'impact', collision: { type: 'terrain', t: wallTime, time: state.time, point: pointAt(state.previous, state.position, wallTime), wall: true, rolled: true } };
   }
   if (tankHit) return { type: 'impact', collision: { ...tankHit, rolled: true } };
-  if (state.rollLeft <= 0 || state.rollSteps >= maxSteps || speed <= minSpeed) {
-    return { type: 'impact', collision: terrainImpact(state, terrain, { rolled: true }) };
-  }
+  if (state.rollLeft <= EPSILON || state.rollSteps >= maxSteps) return stop();
   return null;
 }
 
@@ -550,10 +562,15 @@ export function advanceProjectile(state, dt, runtime = {}) {
     return { type: 'impact', collision: { type: 'air', point, t, time: state.time, underground: state.underground, trace } };
   }
   if (!collision) return null;
-  if (collision.type === 'terrain' && state.phase === PHASE.BALLISTIC) {
-    if (!collision.wall && flight === 'skip' && applyBounce(state, collision, ammo, context.terrain)) {
-      return { type: 'bounce', collision, count: state.bounceLeft };
+  if (state.phase === PHASE.BALLISTIC && flight === 'skip' &&
+      ((collision.type === 'terrain' && !collision.wall) || (collision.type === 'tank' && ammo.bounce?.repeatImpact))) {
+    const impactVelocity = state.velocity;
+    if (applyBounce(state, collision, ammo, context)) {
+      const impact = ammo.bounce.repeatImpact ? { ...collision, continues: true, trace } : collision;
+      return { type: 'bounce', collision: impact, count: state.bounceLeft, impactVelocity };
     }
+  }
+  if (collision.type === 'terrain' && state.phase === PHASE.BALLISTIC) {
     if ((!collision.wall && flight === 'terrain-follow' && beginRolling(state, collision, ammo, context.terrain)) ||
         (flight === 'tunnel' && (!collision.wall || ammo.dig?.pierceWalls) && beginDigging(state, collision, ammo))) {
       return { type: 'transition', collision, phase: state.phase };
@@ -716,9 +733,15 @@ export function runProjectilePhases(state, context, options = {}) {
   let segment = { kind: state.phase, from: 0, to: flat.length, impacts: [] };
   segments.push(segment);
 
+  const impacts = [];
   let collision = null;
   let children = null;
   let steps = 0;
+  const recordImpact = (contact) => {
+    const impact = impactFromCollision(contact);
+    impacts.push(impact);
+    segment.impacts.push(impact);
+  };
 
   while (state.time < maxTime) {
     const event = advanceProjectile(state, BALLISTICS.fixedStep, {
@@ -737,6 +760,7 @@ export function runProjectilePhases(state, context, options = {}) {
         continue;
       }
       if (event.type === 'bounce' || event.type === 'transition') {
+        if (event.collision?.continues) recordImpact(event.collision);
         if (collect && event.collision) flat.push({ ...event.collision.point });
         segment.to = flat.length;
         segment = { kind: state.phase, from: flat.length, to: flat.length, impacts: [] };
@@ -749,7 +773,7 @@ export function runProjectilePhases(state, context, options = {}) {
       }
       if (event.type === 'impact') {
         collision = event.collision;
-        if (collision) segment.impacts.push(impactFromCollision(collision));
+        if (collision) recordImpact(collision);
         if (collect && collision?.point) flat.push({ ...collision.point });
       }
       break;
@@ -767,6 +791,7 @@ export function runProjectilePhases(state, context, options = {}) {
       trajectory: collect ? flat.slice(entry.from, entry.to) : [],
       impacts: entry.impacts,
     })),
+    impacts,
     collision,
     splitPoint: children ? { ...state.position } : null,
     children,
@@ -826,6 +851,10 @@ export function simulateShot({
   collect = true, sampleEvery = 3, targetPoint = null,
 }) {
   const ammo = shot.ammo ?? null;
+  if (ammo?.delivery === 'self') {
+    const owner = context.tanks.find((tank) => tank?.id === ignoreTankId);
+    return previewTankJump(planTankJump({ shot, ...context, owner }), { collect, sampleEvery });
+  }
   const result = {
     trajectory: [], segments: [], bombletPaths: [], additionalPaths: [], impacts: [],
     splitPoint: null, splitVelocity: null, duration: 0, outOfBounds: false,
@@ -847,7 +876,9 @@ export function simulateShot({
       const paths = stage > 0 ? result.bombletPaths : result.additionalPaths;
       paths.push({ trajectory: run.trajectory, segments: run.segments, impact, stage, splitPoint: run.splitPoint });
     }
-    if (impact && impact.type !== 'out') result.impacts.push(impact);
+    for (const contact of run.impacts) {
+      if (contact.type !== 'out') result.impacts.push({ ...contact, stage });
+    }
     result.duration = Math.max(result.duration, start + run.duration);
     for (const child of run.children ?? []) queue.push({ state: child, start: start + run.duration });
   }

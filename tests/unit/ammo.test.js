@@ -41,7 +41,13 @@ describe('ammo catalog', () => {
       for (const field of SHELL_FIELDS) {
         expect(ammo[field], `${id}.${field}`).toBeDefined();
       }
-      expect(['projectile', 'barrage']).toContain(ammo.delivery);
+      expect(['projectile', 'barrage', 'self']).toContain(ammo.delivery);
+      if (ammo.delivery === 'self') {
+        expect(payloadOf(ammo, 'jump').powerScale).toBeGreaterThan(0);
+        expect(ammo.stats.damage).toBe(0);
+        expect(ammo.uses).toBeGreaterThan(0);
+        continue;
+      }
       expect(['ballistic', 'skip', 'terrain-follow', 'tunnel', 'guided']).toContain(ammo.flight);
       if (ammo.flight === 'skip') expect(ammo.bounce.count).toBeGreaterThan(0);
       if (ammo.flight === 'terrain-follow') expect(ammo.roll.distance).toBeGreaterThan(0);
@@ -66,7 +72,7 @@ describe('ammo catalog', () => {
       expect(ammo.payload.every(Object.isFrozen)).toBe(true);
     }
     expect(payloadOf(AMMO.napalm, 'hazard')).toBeDefined();
-    expect(payloadOf(AMMO.jumpjets, 'impulse')).toBeDefined();
+    expect(payloadOf(AMMO.jumpjets, 'jump')).toBeDefined();
   });
 
   it('carries presentation tuning instead of kind checks', () => {

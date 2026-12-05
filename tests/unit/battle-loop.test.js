@@ -135,6 +135,7 @@ function makeShot(shooter, ammo, elevation, power, azimuth = 0) {
     position: { ...shooter.getMuzzleState().origin },
     direction: directionFromAngles(elevation, azimuth, 1),
     speed: powerToSpeed(power, ammo, BALLISTICS),
+    power,
     ammo,
   };
 }

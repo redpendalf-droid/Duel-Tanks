@@ -221,6 +221,7 @@ export class AIController {
       position: muzzle.origin,
       direction: muzzle.direction,
       speed,
+      power,
       gravity: WORLD.gravity,
       ammo,
     };
