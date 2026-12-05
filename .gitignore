@@ -14,4 +14,15 @@ test-results/
 # Working screenshots; final-* are the documented deliverable set.
 screenshots/*
 !screenshots/final-*.png
+shots/diag/
+shots/zoom-*.png
 tmp/
+
+# Local environment and editor files
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.tsbuildinfo

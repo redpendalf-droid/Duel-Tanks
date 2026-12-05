@@ -1,6 +1,12 @@
 # Tactical Tank Combat
 
+[![Three.js](https://img.shields.io/badge/Three.js-0.187-000?logo=three.js&logoColor=white)](https://threejs.org/)
+[![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
+[![Tests](https://img.shields.io/badge/tests-143%20passing-2ea043)](#тестирование)
+
 Пошаговая артиллерийская дуэль в 2.5D на **Three.js + Vite**: два танка, разрушаемый холмистый ландшафт, одиннадцать типов оружия, честная баллистика и ИИ-командир, который решает ту же задачу стрельбы, что и игрок — тем же кодом.
+
+Репозиторий: [redpendalf-droid/Duel-Tanks](https://github.com/redpendalf-droid/Duel-Tanks)
 
 ![Меню](screenshots/final-01-menu.png)
 
