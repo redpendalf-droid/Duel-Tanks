@@ -1681,6 +1681,14 @@ kbd {
 }
 
 @media (max-width: 940px) {
+  .hazard-strip {
+    left: 50%;
+    bottom: auto;
+    top: 216px;
+    width: min(320px, 88vw);
+    transform: translateX(-50%);
+  }
+
   .brand__text small {
     display: none;
   }
@@ -1734,6 +1742,18 @@ kbd {
 }
 
 @media (max-width: 760px) {
+  .hazard-strip {
+    left: 8px;
+    top: auto;
+    bottom: calc(46vh + 16px);
+    width: min(300px, calc(100vw - 16px));
+    transform: none;
+  }
+
+  .hazard-strip__list li {
+    font-size: 7.5px;
+  }
+
   .top-rail {
     height: 52px;
     padding: 0 12px;
@@ -1882,11 +1902,37 @@ kbd {
 /* ------------------------------------------------------------------ */
 /* Hazard strip: burning zones left behind by incendiary shells.        */
 /* ------------------------------------------------------------------ */
+/*
+ * Burning zones float above the battlefield instead of living in the log,
+ * because the log is hidden on narrow screens while a hazard is dangerous at
+ * any width. Sits above the combat log on desktop, drops under the turn
+ * ribbon and finally above the command deck as the viewport shrinks.
+ */
 .hazard-strip {
-  margin-bottom: 6px;
-  padding: 6px 9px 7px;
-  background: linear-gradient(90deg, rgba(46, 16, 6, 0.78), rgba(7, 17, 14, 0));
-  border-left: 1px solid rgba(255, 122, 60, 0.6);
+  position: absolute;
+  left: 24px;
+  bottom: 300px;
+  width: min(330px, 27vw);
+  padding: 7px 10px 8px;
+  background: linear-gradient(135deg, rgba(40, 15, 6, 0.88), rgba(8, 18, 15, 0.84));
+  border: 1px solid rgba(255, 122, 60, 0.42);
+  border-left: 2px solid rgba(255, 138, 70, 0.8);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(8px);
+  z-index: 26;
+  pointer-events: none;
+  animation: hazard-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes hazard-pulse {
+  0%,
+  100% { border-left-color: rgba(255, 138, 70, 0.8); }
+  50% { border-left-color: rgba(255, 190, 120, 0.95); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hazard-strip { animation: none; }
 }
 
 .hazard-strip__label {

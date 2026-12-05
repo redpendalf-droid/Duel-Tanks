@@ -759,6 +759,8 @@
 .help-modal__panel {
   position: relative;
   width: min(720px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
   padding: 25px 29px 22px;
   background: linear-gradient(150deg, #0d1d17, #07110d);
   border: 1px solid rgba(147, 192, 177, 0.26);
@@ -835,6 +837,110 @@
 
 .help-grid kbd {
   height: 19px;
+}
+
+.help-section {
+  margin: 18px 0 9px;
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: var(--ink-faint);
+}
+
+.help-section:first-of-type {
+  margin-top: 4px;
+}
+
+.help-modes {
+  display: grid;
+  gap: 1px;
+  background: rgba(147, 192, 177, 0.12);
+  padding: 1px;
+}
+
+.help-modes__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  background: rgba(8, 19, 15, 0.9);
+}
+
+.help-modes__row b {
+  min-width: 78px;
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: var(--gold);
+}
+
+.help-modes__row span {
+  font-size: 8px;
+  color: var(--ink-faint);
+}
+
+.help-modes__row em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 6.5px;
+  letter-spacing: 0.12em;
+  color: var(--ink-dim);
+}
+
+.help-weapons {
+  display: grid;
+  gap: 1px;
+  background: rgba(147, 192, 177, 0.12);
+  padding: 1px;
+}
+
+.help-weapons__head,
+.help-weapons__row {
+  display: grid;
+  grid-template-columns: 52px minmax(84px, 0.9fr) minmax(0, 1.5fr) 44px 38px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  background: rgba(8, 19, 15, 0.9);
+}
+
+.help-weapons__head {
+  font-size: 6px;
+  letter-spacing: 0.16em;
+  color: var(--ink-faint);
+  background: rgba(12, 26, 21, 0.94);
+}
+
+.help-weapons__row {
+  border-left: 2px solid color-mix(in srgb, var(--ammo-accent) 70%, transparent);
+}
+
+.help-weapons__code {
+  font-size: 7px;
+  letter-spacing: 0.1em;
+  color: var(--ammo-accent);
+}
+
+.help-weapons__name {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.help-weapons__trait {
+  font-size: 7px;
+  letter-spacing: 0.05em;
+  color: var(--ink-faint);
+}
+
+.help-weapons__rounds,
+.help-weapons__damage {
+  font-size: 8px;
+  text-align: right;
+  color: var(--ink-dim);
+}
+
+.help-weapons__damage {
+  color: var(--gold);
 }
 
 .help-notes {
@@ -922,6 +1028,27 @@
 }
 
 @media (max-width: 680px) {
+  .help-modal__panel {
+    width: 94vw;
+    padding: 20px 16px 16px;
+  }
+
+  .help-weapons__head,
+  .help-weapons__row {
+    grid-template-columns: 44px minmax(70px, 0.9fr) minmax(0, 1.3fr) 34px;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .help-weapons__damage,
+  .help-weapons__head span:last-child {
+    display: none;
+  }
+
+  .help-grid {
+    grid-template-columns: 1fr;
+  }
+
   .start-screen__grid {
     padding: 8vh 5vw 12vh;
   }

@@ -1,4 +1,4 @@
-import { getAmmo } from '../gameplay/AmmoCatalog.js';
+import { AMMO_ORDER, getAmmo } from '../gameplay/AmmoCatalog.js';
 import { MODES, MODE_ORDER } from '../core/GameConfig.js';
 import { formatNumber } from '../core/MathUtils.js';
 import './styles/hud.css';
@@ -32,6 +32,46 @@ function ammoCard(ammo, index, inventory) {
       <span class="ammo-card__meter"><i style="width:${ammo.stats.damage}%"></i></span>
       <span class="ammo-card__foot"><span>УРОН</span><b>${ammo.stats.damage}</b></span>
     </button>`;
+}
+
+/**
+ * Plain-language trait of a round, read from the catalog fields themselves:
+ * a new weapon documents itself as soon as it declares its behaviour.
+ */
+function ammoTrait(ammo) {
+  if (ammo.bounce?.count) return `${ammo.bounce.count} ОТСКОКА ПО РЕЛЬЕФУ`;
+  if (ammo.roll) return 'КАЧИТСЯ ПО ГРУНТУ';
+  if (ammo.dig) return 'ВЗРЫВ ПОД ЗЕМЛЁЙ';
+  if (ammo.terrain?.mode === 'raise') return 'НАСЫПАЕТ ВАЛ';
+  if (ammo.homing) return 'САМОНАВЕДЕНИЕ';
+  if (ammo.stages?.length) {
+    const total = ammo.stages.reduce((sum, stage) => sum + (stage.count ?? 0), 0);
+    return `ДЕЛИТСЯ: ${total} СУББОЕПРИПАСА`;
+  }
+  if (ammo.hazard) return `ЗОНА ГОРЕНИЯ · ${ammo.hazard.turns} ХОДА`;
+  if (ammo.impulse) return 'ТОЛКАЕТ СВОЙ ЭКИПАЖ';
+  return 'БАЛЛИСТИЧЕСКИЙ СНАРЯД';
+}
+
+function arsenalRow(ammo) {
+  const rounds = ammo.ammoLimit === Infinity ? '∞' : ammo.ammoLimit;
+  return `
+    <div class="help-weapons__row" style="--ammo-accent:${ammo.uiColor}">
+      <span class="help-weapons__code">${ammo.code}</span>
+      <b class="help-weapons__name">${ammo.name}</b>
+      <span class="help-weapons__trait">${ammoTrait(ammo)}</span>
+      <span class="help-weapons__rounds">${rounds}</span>
+      <span class="help-weapons__damage">${ammo.stats.damage}</span>
+    </div>`;
+}
+
+function modeRow(mode) {
+  return `
+    <div class="help-modes__row">
+      <b>${mode.short}</b>
+      <span>${mode.tagline}</span>
+      <em>${mode.volleys === Infinity ? 'ДО УНИЧТОЖЕНИЯ' : `${mode.volleys} ЗАЛПОВ`}</em>
+    </div>`;
 }
 
 function shopCard(ammo, index, inventory) {
@@ -133,12 +173,13 @@ export class HUD {
         ${tankCard('player', playerIdentity)}
         ${tankCard('enemy', enemyIdentity)}
 
+        <div class="hazard-strip" id="hazard-strip" role="status" hidden>
+          <span class="hazard-strip__label">ГОРЯЩИЕ ЗОНЫ</span>
+          <ul class="hazard-strip__list" id="hazard-list"></ul>
+        </div>
+
         <div class="combat-log" id="combat-log" aria-live="polite">
           <div class="combat-log__title"><span>КАНАЛ СВЯЗИ</span><i></i></div>
-          <div class="hazard-strip" id="hazard-strip" hidden>
-            <span class="hazard-strip__label">ГОРЯЩИЕ ЗОНЫ</span>
-            <ul class="hazard-strip__list" id="hazard-list"></ul>
-          </div>
           <ol class="combat-log__list" id="log-list"></ol>
         </div>
 
@@ -383,10 +424,19 @@ export class HUD {
             <div><kbd>ПРОБЕЛ</kbd><span>К прицелу, затем залп</span></div>
             <div><kbd>ESC</kbd><span>Закрыть окно</span></div>
           </div>
+          <h3 class="help-section">РЕЖИМЫ БОЯ</h3>
+          <div class="help-modes">${MODE_ORDER.map((id) => modeRow(MODES[id])).join('')}</div>
+          <h3 class="help-section">АРСЕНАЛ</h3>
+          <div class="help-weapons">
+            <div class="help-weapons__head"><span>КОД</span><span>ОРУЖИЕ</span><span>ОСОБЕННОСТЬ</span><span>ЗАРЯД</span><span>УРОН</span></div>
+            ${AMMO_ORDER.map((id) => arsenalRow(getAmmo(id))).join('')}
+          </div>
           <div class="help-notes">
             <p><b>БАЛЛИСТИКА.</b> Снаряд летит по физической дуге. Чем выше мощность, тем дальше залп. Высокие углы позволяют перебросить снаряд через хребет.</p>
             <p><b>БОЕПРИПАСЫ.</b> Перед боем арсенал выдаёт руку из четырёх оружий: обычный снаряд бесконечен, остальное конечно. Тяжёлый фугас даёт большую воронку, кассетный раскрывается в апогее.</p>
             <p><b>РЕЛЬЕФ.</b> Воронки меняют ландшафт и влияют на последующие выстрелы. Наведите курсор на дугу прогноза, чтобы оценить решение.</p>
+            <p><b>ОСОБЫЕ СНАРЯДЫ.</b> Рикошет отскакивает от склонов трижды, каток катится по грунту, крот вгрызается в землю и взрывается под поверхностью, вал насыпает укрытие, охотник доворачивает на цель, шрапнель раскрывается дважды, напалм оставляет горящую зону на несколько ходов, прыжок толкает свой экипаж по направлению выстрела.</p>
+            <p><b>ЗОНЫ.</b> Огонь напалма горит несколько ходов и обжигает любой танк в радиусе в начале его хода; список активных зон — в индикаторе «ГОРЯЩИЕ ЗОНЫ». Насыпанный вал работает как укрытие: он гасит настильные выстрелы, но его можно срыть воронкой.</p>
             <p><b>МАНЁВР.</b> Ход начинается с манёвра: у экипажа есть несколько шагов, чтобы сменить позицию. Крутой подъём, обрыв или воронка шаг отменяют, а стрельба открывается только после остановки — сначала «К ПРИЦЕЛУ», затем залп.</p>
           </div>
           <footer><span>СОВЕТ: ПРЯМОЕ ПОПАДАНИЕ НАНОСИТ ПОВЫШЕННЫЙ УРОН</span><button type="button" class="ghost-button" data-close-help>ПОНЯТНО</button></footer>
