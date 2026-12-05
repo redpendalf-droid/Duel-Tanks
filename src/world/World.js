@@ -67,6 +67,8 @@ export class World {
     this.updateShadowFrustum();
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize);
+    this.resizeObserver = new ResizeObserver(this.onResize);
+    this.resizeObserver.observe(container);
 
     this.resize();
   }
@@ -175,6 +177,7 @@ export class World {
 
   dispose() {
     window.removeEventListener('resize', this.onResize);
+    this.resizeObserver.disconnect();
     this.cameraRig.dispose();
     this.preview.dispose();
     this.effects.dispose();

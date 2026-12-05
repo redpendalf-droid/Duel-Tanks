@@ -167,6 +167,14 @@ export class Game {
       projectToScreen: (point) => this.projectToScreen(point),
     });
 
+    const deck = uiRoot.querySelector('#command-deck');
+    const app = container.parentElement;
+    this.deckObserver = new ResizeObserver(() => {
+      const space = app.clientHeight - deck.offsetTop;
+      app.style.setProperty('--command-deck-space', `${space}px`);
+    });
+    this.deckObserver.observe(deck, { box: 'border-box' });
+
     this.playerController = new PlayerController({
       actions: {
         fire: () => this.firePlayer(),
@@ -1366,6 +1374,8 @@ export class Game {
     this.audio.dispose();
     this.player.dispose();
     this.enemy.dispose();
+    this.deckObserver.disconnect();
+    this.container.parentElement.style.removeProperty('--command-deck-space');
     this.world.dispose();
   }
 }

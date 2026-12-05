@@ -34,6 +34,10 @@ export const CAMERA = Object.freeze({
   // The tanks live at x = ±40; a small horizontal follow keeps whichever one
   // drives off its platform inside the frame.
   followLimit: 14,
+  // On narrow canvases the horizontal field of view shrinks, so the rig pulls
+  // back until both hulls sit inside this fraction of the half-width.
+  fitHalfWidth: 44,
+  fitFill: 0.82,
 });
 
 export const MOVE = Object.freeze({

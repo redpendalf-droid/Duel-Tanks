@@ -15,6 +15,10 @@
   opacity: 1;
 }
 
+.hud:not(.is-active) .command-deck {
+  visibility: hidden;
+}
+
 .hud svg {
   width: 18px;
   height: 18px;
@@ -547,7 +551,7 @@
 .combat-log {
   position: absolute;
   left: 24px;
-  bottom: 258px;
+  bottom: calc(var(--command-deck-space, 0px) + 8px);
   width: min(330px, 27vw);
   z-index: 10;
   pointer-events: none;
@@ -631,7 +635,10 @@
   width: min(1480px, calc(100vw - 44px));
   display: grid;
   grid-template-columns: minmax(270px, 0.92fr) minmax(440px, 1.7fr) minmax(250px, 0.8fr);
-  min-height: 218px;
+  min-height: min(218px, 45dvh);
+  max-height: 45dvh;
+  overflow-y: auto;
+  pointer-events: auto;
   transform: translateX(-50%);
   color: var(--ink);
   background:
@@ -1712,7 +1719,7 @@ kbd {
 
   .command-deck {
     grid-template-columns: 210px minmax(0, 1fr);
-    min-height: 212px;
+    min-height: min(212px, 45dvh);
   }
 
   .telemetry {
@@ -1804,8 +1811,7 @@ kbd {
     width: calc(100vw - 16px);
     grid-template-columns: 1fr;
     min-height: 0;
-    max-height: 46vh;
-    overflow-y: auto;
+    max-height: 42dvh;
     clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
   }
 
@@ -1871,7 +1877,7 @@ kbd {
 
 @media (max-height: 690px) and (min-width: 761px) {
   .command-deck {
-    min-height: 190px;
+    min-height: min(190px, 45dvh);
     bottom: 10px;
   }
 
@@ -1894,9 +1900,6 @@ kbd {
     top: 60px;
   }
 
-  .combat-log {
-    bottom: 215px;
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1969,4 +1972,21 @@ kbd {
   margin-left: auto;
   font-style: normal;
   color: #ff8d5a;
+}
+
+/* Keep the arsenal on one line so the battlefield remains visible. */
+.ammo-list {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(72px, 1fr);
+  grid-template-columns: none;
+  overflow-x: auto;
+  padding-bottom: 3px;
+}
+
+.ammo-card {
+  min-height: 86px;
+}
+
+@media (max-width: 1120px) {
+  .ammo-card { min-height: 86px; }
 }

@@ -79,8 +79,13 @@ export class CameraRig {
     this.pointer.y = damp(this.pointer.y, this.pointerTarget.y, 3.2, dt);
 
     const aspect = this.camera.aspect || 16 / 9;
-    const narrowScale = aspect < 1.55 ? clamp(1.55 / aspect, 1, 1.32) : 1;
-    this.distanceScale = damp(this.distanceScale, narrowScale, 2.4, dt);
+    // Narrow canvases shrink the horizontal field of view, so pull the rig back
+    // until both hulls stay inside the frame with a margin instead of clipping
+    // at the screen edges.
+    const tanHalfV = Math.tan((CAMERA.fov * Math.PI) / 360);
+    const fitDistance = CAMERA.fitHalfWidth / (CAMERA.fitFill * tanHalfV * aspect);
+    const targetScale = Math.max(1, fitDistance / CAMERA.distance);
+    this.distanceScale = damp(this.distanceScale, targetScale, 2.4, dt);
 
     const distance = CAMERA.distance * this.distanceScale;
     _cameraBase.set(0, CAMERA.height, distance);
