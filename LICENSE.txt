@@ -1,0 +1,73 @@
+Tactical Tank Combat - License Agreement
+=========================================
+
+Copyright (c) 2025 Tactical Tank Combat Team
+
+This software is provided 'as-is', without any express or implied warranty.
+In no event will the authors be held liable for any damages arising from
+the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+
+Third-party Libraries
+=====================
+
+This software uses the following third-party libraries:
+
+- Three.js (MIT License) - https://threejs.org/
+- Vite (MIT License) - https://vitejs.dev/
+- @fontsource/exo-2 (SIL Open Font License) - https://fontsource.org/
+
+Each library retains its original license. Please refer to their respective
+repositories for full license texts.
+
+=========================
+Соглашение о лицензии
+=========================
+
+Tactical Tank Combat - Соглашение о лицензии
+
+Copyright (c) 2025 Tactical Tank Combat Team
+
+Данное программное обеспечение предоставляется «как есть», без каких-либо
+гарантий, явных или подразумеваемых. Авторы не несут ответственности за
+любые ущерб, возникшие в результате использования данного ПО.
+
+Разрешается любому лицу использовать это программное обеспечение для любых
+целей, включая коммерческие приложения, изменять его и свободно
+распространять, при соблюдении следующих ограничений:
+
+1. Происхождение данного программного обеспечения не должно быть
+   искажено; вы не должны утверждать, что написали исходное ПО. Если вы
+   используете это ПО в продукте, указание авторства в документации
+   продукта будет принято с благодарностью, но не является обязательным.
+
+2. Измененные версии исходного кода должны быть явно помечены как таковые
+   и не должны быть представлены как исходное программное обеспечение.
+
+3. Данное уведомление не может быть удалено или изменено в любом
+   распространении исходного кода.
+
+Библиотеки третьих сторон
+=========================
+
+Данное программное обеспечение использует следующие библиотеки третьих сторон:
+
+- Three.js (лицензия MIT) - https://threejs.org/
+- Vite (лицензия MIT) - https://vitejs.dev/
+- @fontsource/exo-2 (лицензия SIL Open Font License) - https://fontsource.org/
+
+Каждая библиотека сохраняет свою исходную лицензию. Полные тексты лицензий
+доступны в соответствующих репозиториях.

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Background -->
+  <rect width="256" height="256" fill="#0b1512" rx="32"/>
+  
+  <!-- Tank body -->
+  <g transform="translate(128, 150)">
+    <!-- Tracks -->
+    <rect x="-50" y="15" width="100" height="25" rx="8" fill="#1a2a2a"/>
+    <rect x="-45" y="18" width="90" height="19" rx="6" fill="#0d1a1a"/>
+    
+    <!-- Hull -->
+    <path d="M-45,15 L-40,5 L40,5 L45,15 Z" fill="#2d5a4a"/>
+    <path d="M-40,5 L-35,-5 L35,-5 L40,5 Z" fill="#3d7a5a"/>
+    
+    <!-- Turret base -->
+    <ellipse cx="0" cy="0" rx="22" ry="18" fill="#3d7a5a"/>
+    <ellipse cx="0" cy="0" rx="18" ry="14" fill="#2d5a4a"/>
+    
+    <!-- Gun barrel -->
+    <rect x="-4" y="-55" width="8" height="60" fill="#4a8a6a"/>
+    <rect x="-3" y="-55" width="6" height="60" fill="#5a9a7a"/>
+    
+    <!-- Muzzle brake -->
+    <rect x="-8" y="-58" width="16" height="6" fill="#3a6a4a" rx="2"/>
+    
+    <!-- Hatch -->
+    <ellipse cx="-15" cy="-5" rx="8" ry="6" fill="#4a8a6a"/>
+    <ellipse cx="-15" cy="-5" rx="5" ry="3" fill="#2a4a3a"/>
+    
+    <!-- Accent lines -->
+    <path d="M-30,-20 L-20,-10" stroke="#58e0c0" stroke-width="2" fill="none" opacity="0.7"/>
+    <path d="M30,-20 L20,-10" stroke="#58e0c0" stroke-width="2" fill="none" opacity="0.7"/>
+    
+    <!-- Glow effect -->
+    <circle cx="0" cy="-50" r="8" fill="#58e0c0" opacity="0.3"/>
+  </g>
+  
+  <!-- Decorative elements -->
+  <circle cx="200" cy="56" r="12" fill="#ffd27a" opacity="0.3"/>
+  <path d="M188,56 L212,48 L212,64 Z" fill="#ffd27a" transform="rotate(-30 200 56)"/>
+</svg>

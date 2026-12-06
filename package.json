@@ -14,7 +14,11 @@
     "test:e2e": "node tests/e2e/smoke.mjs",
     "sim": "node tools/simulate.mjs",
     "sim:matrix": "node tools/simulate.mjs --all --matches 8",
-    "verify": "pnpm test && pnpm build && pnpm test:e2e"
+    "verify": "pnpm test && pnpm build && pnpm test:e2e",
+    "assets:generate": "node scripts/generate-assets.mjs",
+    "installer:build": "node scripts/build-installer.mjs",
+    "installer:simple": "node scripts/create-simple-installer.mjs",
+    "installer:full": "pnpm build && pnpm assets:generate && pnpm installer:build"
   },
   "engines": {
     "node": ">=20.19",
@@ -26,6 +30,7 @@
   },
   "devDependencies": {
     "playwright-core": "^1.65.2",
+    "sharp": "^0.35.6",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
   }

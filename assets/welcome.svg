@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 57">
+  <!-- Background -->
+  <rect width="150" height="57" fill="#0b1512"/>
+  
+  <!-- Tank silhouette -->
+  <g transform="translate(20, 35)">
+    <!-- Tracks -->
+    <rect x="0" y="12" width="60" height="12" rx="4" fill="#1a2a2a"/>
+    <rect x="3" y="13" width="54" height="10" rx="3" fill="#0d1a1a"/>
+    
+    <!-- Hull -->
+    <path d="M3,12 L6,4 L54,4 L57,12 Z" fill="#2d5a4a"/>
+    <path d="M6,4 L9,-3 L51,-3 L54,4 Z" fill="#3d7a5a"/>
+    
+    <!-- Turret -->
+    <ellipse cx="30" cy="0" rx="15" ry="12" fill="#3d7a5a"/>
+    <ellipse cx="30" cy="0" rx="11" ry="9" fill="#2d5a4a"/>
+    
+    <!-- Gun -->
+    <rect x="27" y="-38" width="6" height="42" fill="#4a8a6a"/>
+    <rect x="28" y="-38" width="4" height="42" fill="#5a9a7a"/>
+    
+    <!-- Muzzle -->
+    <rect x="24" y="-40" width="12" height="4" fill="#3a6a4a" rx="1"/>
+  </g>
+  
+  <!-- Title text area (will be rendered by NSIS) -->
+</svg>
