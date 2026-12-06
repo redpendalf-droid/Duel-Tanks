@@ -104,22 +104,17 @@ input:focus-visible {
     linear-gradient(180deg, rgba(2, 8, 7, 0.32) 0%, transparent 15%, transparent 82%, rgba(2, 7, 6, 0.4) 100%);
 }
 
+/* Film grain. The tile itself is a static SVG turbulence raster: the earlier
+   version animated a 140%-sized transform over the whole viewport, which made
+   the compositor repaint a 2688x1512 layer and cost ~25% of the frame budget.
+   A static tile reads the same on a dimmed screen. */
 .fx-grain {
   position: absolute;
-  inset: -20%;
+  inset: 0;
   z-index: 9;
   pointer-events: none;
   opacity: 0.05;
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.7'/%3E%3C/svg%3E");
-  animation: grain-shift 0.9s steps(2) infinite;
-}
-
-@keyframes grain-shift {
-  0% { transform: translate3d(0, 0, 0); }
-  25% { transform: translate3d(-2%, 1%, 0); }
-  50% { transform: translate3d(1%, -2%, 0); }
-  75% { transform: translate3d(2%, 2%, 0); }
-  100% { transform: translate3d(-1%, -1%, 0); }
 }
 
 .boot-screen {

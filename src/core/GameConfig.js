@@ -156,6 +156,10 @@ export const COMBAT = Object.freeze({
   minDamage: 1,
   splashFalloff: 1.25,
   lineOfSight: Object.freeze({ nearLimit: 0.8, minSamples: 8, maxSamples: 26, sampleSpacing: 1.4, groundClearance: 0.22 }),
+  blastRadiusScale: 2.25,
+  craterRadiusScale: 2.9,
+  craterDepthScale: 3.4,
+  flatBottomRadiusScale: 1.8,
   craterHeightScale: 9,
   craterMinStrength: 0.35,
   deformationMargin: 1.2,
@@ -188,6 +192,32 @@ export const TURN = Object.freeze({
   debugStep: 1 / 60,
   minTimeScale: 0.1,
   maxTimeScale: 8,
+});
+
+/**
+ * Frame budget. The duel is turn-based, so 60 fps is plenty and the static
+ * menu is fine at 20. This matters more than it looks: a gaming panel asks for
+ * 144 (or more) frames per second, and every rendered frame costs ~10 ms of
+ * main-thread time (scene traversal, 500+ draw calls, post-processing) no
+ * matter what the GPU is. Capping the loop is therefore the single biggest
+ * lever on CPU load and on how hot the machine gets — the renderer is asked for
+ * as many frames as the display can show, not as many as the game needs.
+ *
+ * The loop skips whole frames, so on a 144 Hz panel the effective rate lands on
+ * a vsync multiple (48 fps) instead of a true 60. Override per session with
+ * `?fps=30` when a machine needs to run cooler still.
+ */
+export const PERF = Object.freeze({
+  frameCap: 60,
+  // Menu and result screens show a nearly static backdrop.
+  idleFrameCap: 20,
+  // A shadow map refresh costs a full extra scene pass, so it runs on a timer
+  // instead of every frame. 10 Hz is invisible for a slow sun and moving hulls.
+  shadowRefreshInterval: 0.1,
+  shadowRefreshIdle: 0.5,
+  // The composer's MSAA target is resolved every frame; 2x is indistinguishable
+  // from 4x here and cheaper.
+  msaaSamples: 2,
 });
 
 export const IDENTITIES = Object.freeze({

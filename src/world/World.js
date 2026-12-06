@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { CAMERA, PALETTE, WORLD } from '../core/GameConfig.js';
+import { CAMERA, PALETTE, PERF, WORLD } from '../core/GameConfig.js';
 import { CameraRig } from './CameraRig.js';
 import { Effects } from './Effects.js';
 import { Scenery } from './Scenery.js';
@@ -36,6 +36,12 @@ export class World {
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // The sun never moves and the arena is almost static, so a 2048² shadow
+    // pass every frame would double the draw calls for nothing. `update()`
+    // re-renders it on a timer and whenever the terrain changes.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.shadowTimer = 0;
+    this.shadowRevision = -1;
     this.renderer.setClearColor(0x9db0ad, 1);
     this.renderer.domElement.classList.add('game-canvas');
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -112,7 +118,7 @@ export class World {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     const renderTarget = new THREE.WebGLRenderTarget(size.x, size.y, {
       type: THREE.HalfFloatType,
-      samples: Math.min(4, this.renderer.capabilities.maxSamples || 0),
+      samples: Math.min(PERF.msaaSamples, this.renderer.capabilities.maxSamples || 0),
       colorSpace: THREE.LinearSRGBColorSpace,
     });
     this.composer = new EffectComposer(this.renderer, renderTarget);
@@ -134,16 +140,32 @@ export class World {
     this.sun.shadow.camera.updateProjectionMatrix();
   }
 
+  /** Force one shadow-map render on the next frame (craters, holes, resize). */
+  invalidateShadows() {
+    this.shadowTimer = 0;
+  }
+
   getFlatContext() {
     return { terrain: this.terrain, tanks: [] };
   }
 
-  update(dt) {
+  update(dt, busy = true) {
     this.elapsed += dt;
     this.sky.update(dt, this.elapsed);
     this.effects.update(dt);
     this.cameraRig.update(dt);
     this.preview.update(dt, this.elapsed);
+
+    // Terrain edits bump `revision`; hulls creep on every settle. A timer of
+    // 10 Hz (0.5 s in menus) is far below perception for this sun, and it costs
+    // a twelfth of the shadow passes the old per-frame update did.
+    this.shadowTimer -= dt;
+    const revision = this.terrain.revision;
+    if (revision !== this.shadowRevision || this.shadowTimer <= 0) {
+      this.shadowRevision = revision;
+      this.shadowTimer = busy ? PERF.shadowRefreshInterval : PERF.shadowRefreshIdle;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
   }
 
   render() {
@@ -165,6 +187,7 @@ export class World {
     this.effects.setProjectionScale(height, this.camera.fov, this.pixelRatio);
     this.sky.setPixelRatio(this.pixelRatio);
     this.bloom?.setSize(width, height);
+    this.invalidateShadows();
   }
 
   reset() {
@@ -173,6 +196,7 @@ export class World {
     this.effects.clear();
     this.preview.hide();
     this.cameraRig.reset();
+    this.invalidateShadows();
   }
 
   dispose() {

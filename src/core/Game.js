@@ -7,6 +7,7 @@ import {
   IDENTITIES,
   MODES,
   MOVE,
+  PERF,
   PREVIEW,
   TERRAIN,
   TURN,
@@ -142,6 +143,11 @@ export class Game {
     this.hudSyncTimer = 0;
     this.elapsed = 0;
     this.lastTimestamp = performance.now();
+    this.frameAccumulator = 0;
+    // `?fps=30` lets a hot or low-power machine run the same simulation slower.
+    const fpsParam = Number(new URLSearchParams(window.location.search).get('fps'));
+    this.frameCap = Number.isFinite(fpsParam) && fpsParam >= 10 ? fpsParam : PERF.frameCap;
+    this.idleFrameCap = Math.min(this.frameCap, PERF.idleFrameCap);
     this.running = true;
     this.disposed = false;
     this.outcome = null;
@@ -1548,7 +1554,7 @@ export class Game {
       this.world.cameraRig.setFlightFocus(null);
     }
 
-    this.world.update(dt);
+    this.world.update(dt, !this.isIdleScene());
     this.hudSyncTimer -= dt;
     if (this.hudSyncTimer <= 0) {
       this.hudSyncTimer = TURN.hudSyncInterval;
@@ -1563,11 +1569,31 @@ export class Game {
     this.world.render();
   }
 
+  /** The menu and the result screen are a static backdrop, not a battle. */
+  isIdleScene() {
+    return this.state === 'menu' || this.state === 'game_over';
+  }
+
+  /**
+   * rAF fires as fast as the display refreshes — 144 Hz on a gaming panel — but
+   * nothing here needs more than `frameCap` frames. Skipping whole frames keeps
+   * CPU cost tied to the cap instead of to the monitor, and the accumulator
+   * keeps simulated time equal to wall time (so the shell still flies at the
+   * same speed it would at 144 fps).
+   */
   frame(timestamp) {
     if (this.disposed) return;
-    const rawDt = clamp((timestamp - this.lastTimestamp) / 1000, 0, TURN.maxFrameDelta);
+    const rawDt = Math.max(0, (timestamp - this.lastTimestamp) / 1000);
     this.lastTimestamp = timestamp;
-    this.step(rawDt * this.timeScale);
+    const cap = this.isIdleScene() ? this.idleFrameCap : this.frameCap;
+    this.frameAccumulator += Math.min(rawDt, TURN.maxFrameDelta * 4);
+    if (this.frameAccumulator + 1e-4 < 1 / cap) {
+      this.animationFrame = requestAnimationFrame(this.frame);
+      return;
+    }
+    const dt = Math.min(this.frameAccumulator, TURN.maxFrameDelta);
+    this.frameAccumulator = 0;
+    this.step(dt * this.timeScale);
     this.render();
     this.animationFrame = requestAnimationFrame(this.frame);
   }
